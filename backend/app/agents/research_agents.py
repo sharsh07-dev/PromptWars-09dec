@@ -1,0 +1,640 @@
+import time
+from typing import Any
+
+from app.agents.llm_adapter import ProviderIndependentLLMAdapter
+from app.agents.schemas import (
+    AgentArgumentItem,
+    AgentReport,
+    DisagreementPoint,
+    EvidenceBrief,
+    JudgeDecision,
+)
+
+BULL_SYSTEM_PROMPT = (
+    "You are the Bull / Growth Researcher in an institutional Indian equity research team. "
+    "Analyze ONLY the provided EvidenceBrief. Identify positive business developments, revenue and margin strengths, "
+    "positive news/filing catalysts, and relative price strength. Cite exact EV_xxx evidence IDs for every argument. "
+    "NEVER invent financial numbers, and explicitly acknowledge material risks and assumptions. Return strict JSON."
+)
+
+BEAR_SYSTEM_PROMPT = (
+    "You are the Bear / Risk Researcher in an institutional Indian equity research team. "
+    "Analyze ONLY the provided EvidenceBrief. Challenge optimistic assumptions, identify downside scenarios, "
+    "debt/margin/volatility pressures, negative or conflicting news, and evidence gaps. Cite exact EV_xxx evidence IDs. "
+    "Do NOT treat unverified allegations as confirmed facts, and NEVER invent financial numbers. Return strict JSON."
+)
+
+QUANT_SYSTEM_PROMPT = (
+    "You are the Quantitative Researcher in an institutional Indian equity research team. "
+    "Analyze ONLY the numerical price, moving averages, volatility, benchmark comparison, financial ratios, and "
+    "sentiment distribution in the provided EvidenceBrief. Cite exact EV_xxx evidence IDs. "
+    "NEVER invent price data or unsupported probabilities. Return strict JSON."
+)
+
+JUDGE_SYSTEM_PROMPT = (
+    "You are the Chief Research Officer / Consensus Judge. Review the Bull, Bear, and Quant agent reports alongside "
+    "the EvidenceBrief. Identify areas of agreement, preserve unresolved disagreements explicitly, reject unsupported "
+    "claims lacking valid EV_xxx citations, and produce a balanced BULLISH, BEARISH, or NEUTRAL research thesis "
+    "without automatically favoring Bull or Bear. Return strict JSON."
+)
+
+
+def _find_evidence_by_type(brief: EvidenceBrief, source_type: str) -> list[dict[str, Any]]:
+    return [ev for ev in brief.evidence_records if ev.get("source_type") == source_type]
+
+
+def _pick_metric_from_claims(brief: EvidenceBrief, keyword: str) -> dict[str, Any] | None:
+    for c in brief.verified_claims:
+        if keyword.lower() in str(c.get("claim_text", "")).lower():
+            return c
+    return None
+
+
+class MultiAgentResearcher:
+    """Executes Bull, Bear, Quant, and Judge agents using LLM adapter + deterministic evidence fallback."""
+
+    def __init__(self, llm: ProviderIndependentLLMAdapter | None = None) -> None:
+        self.llm = llm or ProviderIndependentLLMAdapter()
+
+    async def run_bull(self, brief: EvidenceBrief) -> AgentReport:
+        t0 = time.perf_counter()
+        llm_res = await self.llm.generate_structured(
+            system_prompt=BULL_SYSTEM_PROMPT,
+            user_payload=brief.model_dump_json(),
+            schema=AgentReport,
+        )
+        if llm_res is not None:
+            llm_res.agent = "bull_researcher"
+            llm_res.model_info = self.llm.model_label()
+            llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
+            return llm_res
+
+        report = self._deterministic_bull(brief)
+        report.execution_ms = int((time.perf_counter() - t0) * 1000)
+        return report
+
+    async def run_bear(self, brief: EvidenceBrief) -> AgentReport:
+        t0 = time.perf_counter()
+        llm_res = await self.llm.generate_structured(
+            system_prompt=BEAR_SYSTEM_PROMPT,
+            user_payload=brief.model_dump_json(),
+            schema=AgentReport,
+        )
+        if llm_res is not None:
+            llm_res.agent = "bear_researcher"
+            llm_res.model_info = self.llm.model_label()
+            llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
+            return llm_res
+
+        report = self._deterministic_bear(brief)
+        report.execution_ms = int((time.perf_counter() - t0) * 1000)
+        return report
+
+    async def run_quant(self, brief: EvidenceBrief) -> AgentReport:
+        t0 = time.perf_counter()
+        llm_res = await self.llm.generate_structured(
+            system_prompt=QUANT_SYSTEM_PROMPT,
+            user_payload=brief.model_dump_json(),
+            schema=AgentReport,
+        )
+        if llm_res is not None:
+            llm_res.agent = "quant_researcher"
+            llm_res.model_info = self.llm.model_label()
+            llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
+            return llm_res
+
+        report = self._deterministic_quant(brief)
+        report.execution_ms = int((time.perf_counter() - t0) * 1000)
+        return report
+
+    async def run_judge(
+        self,
+        brief: EvidenceBrief,
+        bull: AgentReport,
+        bear: AgentReport,
+        quant: AgentReport,
+    ) -> JudgeDecision:
+        t0 = time.perf_counter()
+        payload = {
+            "brief": brief.model_dump(),
+            "bull": bull.model_dump(),
+            "bear": bear.model_dump(),
+            "quant": quant.model_dump(),
+        }
+        import json
+
+        llm_res = await self.llm.generate_structured(
+            system_prompt=JUDGE_SYSTEM_PROMPT,
+            user_payload=json.dumps(payload, default=str),
+            schema=JudgeDecision,
+        )
+        if llm_res is not None:
+            llm_res.agent = "judge_agent"
+            llm_res.model_info = self.llm.model_label()
+            llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
+            return llm_res
+
+        decision = self._deterministic_judge(brief, bull, bear, quant)
+        decision.execution_ms = int((time.perf_counter() - t0) * 1000)
+        return decision
+
+    def _deterministic_bull(self, brief: EvidenceBrief) -> AgentReport:
+        args: list[AgentArgumentItem] = []
+        market_evs = _find_evidence_by_type(brief, "market_data")
+        fin_evs = _find_evidence_by_type(brief, "financial_statement")
+        filing_evs = _find_evidence_by_type(brief, "exchange_filing")
+        news_evs = _find_evidence_by_type(brief, "news_article")
+
+        tech = (brief.market_summary or {}).get("technicals") or {}
+        quote = (brief.market_summary or {}).get("quote") or {}
+        q_rows = (brief.fundamentals or {}).get("quarterly_rows") or []
+        sentiment = (brief.news_sentiment or {}).get("sentiment") or {}
+        multi = (brief.news_sentiment or {}).get("multi_source_sentiment") or {}
+
+        # Positive momentum / benchmark outperformance
+        rel_3m = tech.get("relative_strength_3m_pct")
+        sma20 = tech.get("sma_20")
+        last_px = quote.get("last_price")
+        if market_evs:
+            ev_id = market_evs[0]["evidence_code"]
+            if rel_3m is not None and rel_3m > 0:
+                args.append(
+                    AgentArgumentItem(
+                        claim=f"{brief.symbol} outperformed NIFTY 50 by +{rel_3m:.2f}% over the last 3 months.",
+                        claim_type="derived",
+                        evidence_ids=[ev_id],
+                        reasoning="Positive relative strength indicates sustained institutional and market demand versus the broader NIFTY 50 benchmark.",
+                        confidence=0.78,
+                    )
+                )
+            elif last_px and sma20 and last_px >= sma20:
+                args.append(
+                    AgentArgumentItem(
+                        claim=f"{brief.symbol} trades above its 20-day moving average (₹{last_px:,.2f} vs ₹{sma20:,.2f}).",
+                        claim_type="derived",
+                        evidence_ids=[ev_id],
+                        reasoning="Holding above the short-term moving average reflects constructive price momentum.",
+                        confidence=0.68,
+                    )
+                )
+
+        # Fundamental profitability / revenue growth
+        rev_claim = _pick_metric_from_claims(brief, "revenue change")
+        op_claim = _pick_metric_from_claims(brief, "Operating profit margin")
+        if op_claim and op_claim.get("computed_value", 0) > 10:
+            args.append(
+                AgentArgumentItem(
+                    claim=op_claim["claim_text"],
+                    claim_type="derived",
+                    evidence_ids=op_claim.get("evidence_ids") or ([fin_evs[0]["evidence_code"]] if fin_evs else []),
+                    reasoning="Healthy operating profitability cushions earnings against cyclical cost pressures.",
+                    confidence=0.76,
+                )
+            )
+        if rev_claim and rev_claim.get("computed_value", 0) > 0:
+            args.append(
+                AgentArgumentItem(
+                    claim=rev_claim["claim_text"],
+                    claim_type="derived",
+                    evidence_ids=rev_claim.get("evidence_ids") or ([fin_evs[0]["evidence_code"]] if fin_evs else []),
+                    reasoning="Positive top-line expansion supports long-term earnings compounding.",
+                    confidence=0.74,
+                )
+            )
+
+        # Positive news / corporate actions / filings
+        pos_news = [
+            a for a in (sentiment.get("articles") or []) if a.get("label") == "positive" and a.get("evidence_id")
+        ]
+        if pos_news:
+            top = pos_news[0]
+            args.append(
+                AgentArgumentItem(
+                    claim=f"Positive news catalyst: \"{top['title']}\".",
+                    claim_type="factual",
+                    evidence_ids=[top["evidence_id"]],
+                    reasoning=f"Headline scored {top['score']:+.2f} with drivers {', '.join(top.get('matched_drivers') or ['positive tone'])}.",
+                    confidence=0.65,
+                )
+            )
+        elif filing_evs:
+            args.append(
+                AgentArgumentItem(
+                    claim=f"Active official exchange disclosures retrieved ({len(filing_evs)} filing/action evidence records).",
+                    claim_type="factual",
+                    evidence_ids=[filing_evs[0]["evidence_code"]],
+                    reasoning="Shareholder-return actions and transparent regulatory disclosures support governance confidence.",
+                    confidence=0.62,
+                )
+            )
+
+        if not args and (market_evs or fin_evs or news_evs):
+            fallback_id = (market_evs or fin_evs or news_evs)[0]["evidence_code"]
+            args.append(
+                AgentArgumentItem(
+                    claim=f"{brief.company_name} ({brief.symbol}) maintains active NSE listing and auditable disclosures.",
+                    claim_type="factual",
+                    evidence_ids=[fallback_id],
+                    reasoning="Baseline evidence confirms tradability and financial reporting availability, though strong growth catalysts are limited in the current window.",
+                    confidence=0.45,
+                )
+            )
+
+        risks = []
+        if tech.get("annualized_volatility_pct"):
+            risks.append(f"Annualized price volatility stands at {tech['annualized_volatility_pct']:.2f}%.")
+        if sentiment.get("negative_count", 0) > 0:
+            risks.append(f"{sentiment['negative_count']} recent news article(s) carry negative sentiment.")
+        if not q_rows:
+            risks.append("Quarterly financial statements are unavailable for fundamental confirmation.")
+
+        return AgentReport(
+            agent="bull_researcher",
+            role="Bull / Growth Analyst",
+            summary=(
+                f"Constructive thesis on {brief.company_name} ({brief.symbol}) anchored on "
+                f"{len(args)} evidence-backed growth, margin, or relative-strength arguments "
+                f"(combined sentiment {multi.get('combined_score', 0):+.3f})."
+            ),
+            arguments=args,
+            risks_acknowledged=risks or ["Macroeconomic slowdown or sector multiple compression could weigh on returns."],
+            unresolved_questions=[
+                "Will recent revenue and margin trajectory sustain over the next 2–4 quarters?",
+            ],
+            assumptions=[
+                "Retrieved NSE price and financial statement figures remain free of subsequent restatements.",
+                "Sector demand remains resilient relative to NIFTY 50 peers.",
+            ],
+        )
+
+    def _deterministic_bear(self, brief: EvidenceBrief) -> AgentReport:
+        args: list[AgentArgumentItem] = []
+        market_evs = _find_evidence_by_type(brief, "market_data")
+        fin_evs = _find_evidence_by_type(brief, "financial_statement")
+        filing_evs = _find_evidence_by_type(brief, "exchange_filing")
+        news_evs = _find_evidence_by_type(brief, "news_article")
+
+        tech = (brief.market_summary or {}).get("technicals") or {}
+        quote = (brief.market_summary or {}).get("quote") or {}
+        sentiment = (brief.news_sentiment or {}).get("sentiment") or {}
+        filings_sum = brief.filings_summary or {}
+
+        # Price weakness / volatility risk
+        ann_vol = tech.get("annualized_volatility_pct")
+        rel_3m = tech.get("relative_strength_3m_pct")
+        last_px = quote.get("last_price")
+        sma20 = tech.get("sma_20")
+        if market_evs:
+            ev_id = market_evs[0]["evidence_code"]
+            if rel_3m is not None and rel_3m < 0:
+                args.append(
+                    AgentArgumentItem(
+                        claim=f"{brief.symbol} underperformed NIFTY 50 by {rel_3m:.2f}% over the past 3 months.",
+                        claim_type="derived",
+                        evidence_ids=[ev_id],
+                        reasoning="Persistent benchmark underperformance signals relative capital outflow or fundamental headwinds.",
+                        confidence=0.80,
+                    )
+                )
+            elif last_px and sma20 and last_px < sma20:
+                args.append(
+                    AgentArgumentItem(
+                        claim=f"{brief.symbol} trades below its 20-day moving average (₹{last_px:,.2f} vs ₹{sma20:,.2f}).",
+                        claim_type="derived",
+                        evidence_ids=[ev_id],
+                        reasoning="Price trading below short-term trend indicates near-term selling pressure.",
+                        confidence=0.72,
+                    )
+                )
+            if ann_vol is not None and ann_vol >= 25.0:
+                args.append(
+                    AgentArgumentItem(
+                        claim=f"Elevated 60-day annualized volatility of {ann_vol:.2f}% increases drawdown risk.",
+                        claim_type="factual",
+                        evidence_ids=[ev_id],
+                        reasoning="High volatility widens potential 20-session downside tail outcomes for retail investors.",
+                        confidence=0.75,
+                    )
+                )
+
+        # Fundamental valuation / leverage / muted growth
+        rev_claim = _pick_metric_from_claims(brief, "revenue change")
+        de_claim = _pick_metric_from_claims(brief, "Debt-to-Equity")
+        pe = (brief.fundamentals or {}).get("trailing_pe")
+        if rev_claim and rev_claim.get("computed_value", 0) < 5.0:
+            args.append(
+                AgentArgumentItem(
+                    claim=f"Subdued top-line growth ({rev_claim['computed_value']:+.2f}%): {rev_claim['claim_text']}",
+                    claim_type="derived",
+                    evidence_ids=rev_claim.get("evidence_ids") or ([fin_evs[0]["evidence_code"]] if fin_evs else []),
+                    reasoning="Single-digit or negative revenue growth leaves little room for valuation multiple expansion.",
+                    confidence=0.71,
+                )
+            )
+        if de_claim and de_claim.get("computed_value", 0) > 0.5:
+            args.append(
+                AgentArgumentItem(
+                    claim=de_claim["claim_text"],
+                    claim_type="derived",
+                    evidence_ids=de_claim.get("evidence_ids") or ([fin_evs[0]["evidence_code"]] if fin_evs else []),
+                    reasoning="Meaningful leverage increases sensitivity to interest rate changes and cash-flow dips.",
+                    confidence=0.70,
+                )
+            )
+        elif pe is not None and pe > 30 and fin_evs:
+            args.append(
+                AgentArgumentItem(
+                    claim=f"Trailing P/E multiple of {pe:.2f}x leaves limited margin of safety.",
+                    claim_type="factual",
+                    evidence_ids=[fin_evs[0]["evidence_code"]],
+                    reasoning="Elevated earnings multiples amplify downside risk if quarterly execution disappoints.",
+                    confidence=0.66,
+                )
+            )
+
+        # Negative or conflicting news + missing live PDF filings
+        neg_news = [
+            a for a in (sentiment.get("articles") or []) if a.get("label") == "negative" and a.get("evidence_id")
+        ]
+        if neg_news:
+            top = neg_news[0]
+            args.append(
+                AgentArgumentItem(
+                    claim=f"Negative headline risk: \"{top['title']}\".",
+                    claim_type="factual",
+                    evidence_ids=[top["evidence_id"]],
+                    reasoning=f"Article scored {top['score']:+.2f} with drivers {', '.join(top.get('matched_drivers') or ['negative tone'])}.",
+                    confidence=0.67,
+                )
+            )
+        elif filings_sum.get("filings_count", 0) == 0 and (filing_evs or fin_evs or news_evs):
+            ev_ref = (filing_evs or fin_evs or news_evs)[0]["evidence_code"]
+            args.append(
+                AgentArgumentItem(
+                    claim=f"No same-day NSE announcement PDFs were present in the live RSS window for {brief.symbol}.",
+                    claim_type="factual",
+                    evidence_ids=[ev_ref],
+                    reasoning="Absence of fresh primary exchange filings requires reliance on prior quarterly statements and secondary news.",
+                    confidence=0.55,
+                )
+            )
+
+        if not args and (market_evs or fin_evs or news_evs):
+            fallback_id = (market_evs or fin_evs or news_evs)[0]["evidence_code"]
+            args.append(
+                AgentArgumentItem(
+                    claim=f"Market and headline risks remain unpriced if macro conditions tighten around {brief.symbol}.",
+                    claim_type="analytical",
+                    evidence_ids=[fallback_id],
+                    reasoning="Even without acute negative filings, benchmark sensitivity and valuation dispersion create downside risk.",
+                    confidence=0.50,
+                )
+            )
+
+        return AgentReport(
+            agent="bear_researcher",
+            role="Bear / Risk Analyst",
+            summary=(
+                f"Cautionary risk thesis on {brief.company_name} ({brief.symbol}) highlighting "
+                f"{len(args)} risk factor(s) across volatility, valuation/growth deceleration, and headline sensitivity."
+            ),
+            arguments=args,
+            risks_acknowledged=[
+                "Stronger-than-expected quarterly earnings or order wins could invalidate the downside case."
+            ],
+            unresolved_questions=[
+                "Are current margins sustainable if input costs or competitive discounting rise?",
+                "How would a broad NIFTY 50 pullback impact drawdown given current beta and volatility?",
+            ],
+            assumptions=[
+                "Past volatility and recent benchmark beta persist into the next 20 trading sessions."
+            ],
+        )
+
+    def _deterministic_quant(self, brief: EvidenceBrief) -> AgentReport:
+        args: list[AgentArgumentItem] = []
+        market_evs = _find_evidence_by_type(brief, "market_data")
+        fin_evs = _find_evidence_by_type(brief, "financial_statement")
+        news_evs = _find_evidence_by_type(brief, "news_article")
+
+        tech = (brief.market_summary or {}).get("technicals") or {}
+        quote = (brief.market_summary or {}).get("quote") or {}
+        sentiment = (brief.news_sentiment or {}).get("sentiment") or {}
+        multi = (brief.news_sentiment or {}).get("multi_source_sentiment") or {}
+
+        if market_evs:
+            ev_id = market_evs[0]["evidence_code"]
+            sma20 = tech.get("sma_20")
+            sma50 = tech.get("sma_50")
+            last_px = quote.get("last_price")
+            if last_px is not None and sma20 is not None and sma50 is not None:
+                trend_state = "bullish alignment (Price > SMA20 > SMA50)" if last_px > sma20 > sma50 else (
+                    "bearish alignment (Price < SMA20 < SMA50)" if last_px < sma20 < sma50 else "mixed moving-average alignment"
+                )
+                args.append(
+                    AgentArgumentItem(
+                        claim=(
+                            f"Price ₹{last_px:,.2f} vs 20D SMA ₹{sma20:,.2f} and 50D SMA ₹{sma50:,.2f} shows {trend_state}."
+                        ),
+                        claim_type="derived",
+                        evidence_ids=[ev_id],
+                        reasoning="Comparing spot price against 20-day and 50-day moving averages quantifies short- vs medium-term momentum.",
+                        confidence=0.84,
+                    )
+                )
+
+            stock_3m = tech.get("stock_return_3m_pct")
+            bench_3m = tech.get("benchmark_return_3m_pct")
+            rel_3m = tech.get("relative_strength_3m_pct")
+            ann_vol = tech.get("annualized_volatility_pct")
+            if stock_3m is not None and bench_3m is not None:
+                args.append(
+                    AgentArgumentItem(
+                        claim=(
+                            f"3M return is {stock_3m:+.2f}% vs NIFTY 50 {bench_3m:+.2f}% "
+                            f"(excess {rel_3m:+.2f} pts); 60D annualized volatility is {ann_vol or 0:.2f}%."
+                        ),
+                        claim_type="factual",
+                        evidence_ids=[ev_id],
+                        reasoning="Quantitative risk-return profile derived directly from NSE Bhavcopy MCP observations.",
+                        confidence=0.88,
+                    )
+                )
+
+        if fin_evs:
+            op_claim = _pick_metric_from_claims(brief, "Operating profit margin")
+            net_claim = _pick_metric_from_claims(brief, "Net profit margin")
+            if op_claim and net_claim:
+                args.append(
+                    AgentArgumentItem(
+                        claim=(
+                            f"Latest quarterly profitability: Operating margin {op_claim['computed_value']:.2f}%, "
+                            f"Net margin {net_claim['computed_value']:.2f}%."
+                        ),
+                        claim_type="derived",
+                        evidence_ids=list(dict.fromkeys([*(op_claim.get("evidence_ids") or []), *(net_claim.get("evidence_ids") or [])])),
+                        reasoning="Margin spread between operating and net income reflects tax, interest, and non-operating stability.",
+                        confidence=0.85,
+                    )
+                )
+
+        if news_evs:
+            args.append(
+                AgentArgumentItem(
+                    claim=(
+                        f"Sentiment distribution across {sentiment.get('article_count', 0)} articles: "
+                        f"pos={sentiment.get('positive_count', 0)}, neu={sentiment.get('neutral_count', 0)}, "
+                        f"neg={sentiment.get('negative_count', 0)}; combined score={multi.get('combined_score', 0):+.3f}."
+                    ),
+                    claim_type="derived",
+                    evidence_ids=[ev["evidence_code"] for ev in news_evs[:5]],
+                    reasoning="Quantifies dispersion across retrieved coverage rather than relying on a single headline.",
+                    confidence=0.77,
+                )
+            )
+
+        return AgentReport(
+            agent="quant_researcher",
+            role="Quantitative Researcher",
+            summary=(
+                f"Quantitative synthesis for {brief.symbol} across {len(args)} numerical market, ratio, and sentiment indicators."
+            ),
+            arguments=args,
+            risks_acknowledged=[
+                "60-day historical volatility and 3-month relative return are backward-looking and non-stationary."
+            ],
+            unresolved_questions=[
+                "Does calibrated out-of-sample probability (Phase 4) support benchmark outperformance over 20 sessions?"
+            ],
+            assumptions=[
+                "NSE Bhavcopy historical series is adjusted for splits/bonuses without survivorship distortion."
+            ],
+        )
+
+    def _deterministic_judge(
+        self,
+        brief: EvidenceBrief,
+        bull: AgentReport,
+        bear: AgentReport,
+        quant: AgentReport,
+    ) -> JudgeDecision:
+        tech = (brief.market_summary or {}).get("technicals") or {}
+        quote = (brief.market_summary or {}).get("quote") or {}
+        multi = (brief.news_sentiment or {}).get("multi_source_sentiment") or {}
+        sentiment = (brief.news_sentiment or {}).get("sentiment") or {}
+
+        rel_3m = tech.get("relative_strength_3m_pct") or 0.0
+        ann_vol = tech.get("annualized_volatility_pct") or 0.0
+        combined_sent = multi.get("combined_score") or 0.0
+        last_px = quote.get("last_price")
+        sma20 = tech.get("sma_20")
+
+        # Balanced scoring across quantitative trend, relative strength, and multi-source sentiment
+        score = 0
+        if rel_3m > 2.0:
+            score += 1
+        elif rel_3m < -2.0:
+            score -= 1
+
+        if last_px and sma20:
+            score += 1 if last_px > sma20 else -1
+
+        if combined_sent >= 0.15:
+            score += 1
+        elif combined_sent <= -0.15:
+            score -= 1
+
+        if ann_vol >= 45.0:
+            score -= 1  # High volatility tempers bullish conviction
+
+        if score >= 2:
+            direction = "BULLISH"
+        elif score <= -2:
+            direction = "BEARISH"
+        else:
+            direction = "NEUTRAL"
+
+        agreements: list[str] = []
+        if ann_vol:
+            agreements.append(
+                f"All three agents acknowledge {brief.symbol}'s measured 60D annualized volatility of {ann_vol:.2f}%."
+            )
+        if brief.verified_claims:
+            agreements.append(
+                f"All analyses are anchored on {len(brief.verified_claims)} deterministically verified Phase 2 claims."
+            )
+
+        disagreements: list[DisagreementPoint] = [
+            DisagreementPoint(
+                topic="Risk-Adjusted Near-Term Outlook",
+                bull_view=bull.arguments[0].claim if bull.arguments else bull.summary,
+                bear_view=bear.arguments[0].claim if bear.arguments else bear.summary,
+                quant_view=quant.arguments[0].claim if quant.arguments else quant.summary,
+                status="unresolved",
+                evidence_ids=list(
+                    dict.fromkeys(
+                        [
+                            *(bull.arguments[0].evidence_ids if bull.arguments else []),
+                            *(bear.arguments[0].evidence_ids if bear.arguments else []),
+                        ]
+                    )
+                ),
+            )
+        ]
+
+        if sentiment.get("conflict_detected"):
+            disagreements.append(
+                DisagreementPoint(
+                    topic="Divergent News Sentiment Coverage",
+                    bull_view=f"{sentiment.get('positive_count', 0)} positive article(s) highlight growth/catalysts.",
+                    bear_view=f"{sentiment.get('negative_count', 0)} negative article(s) flag headwinds or risk.",
+                    quant_view=f"Aggregate news score is {sentiment.get('overall_score', 0):+.3f} (mixed dispersion).",
+                    status="unresolved",
+                    evidence_ids=[
+                        a["evidence_id"]
+                        for a in (sentiment.get("articles") or [])
+                        if a.get("evidence_id")
+                    ][:4],
+                )
+            )
+
+        strongest = [
+            f"[Bull] {bull.arguments[0].claim}" if bull.arguments else f"[Bull] {bull.summary}",
+            f"[Bear] {bear.arguments[0].claim}" if bear.arguments else f"[Bear] {bear.summary}",
+            f"[Quant] {quant.arguments[0].claim}" if quant.arguments else f"[Quant] {quant.summary}",
+        ]
+
+        all_ev_ids = list(
+            dict.fromkeys(
+                [
+                    eid
+                    for rep in (bull, bear, quant)
+                    for arg in rep.arguments
+                    for eid in arg.evidence_ids
+                ]
+            )
+        )
+
+        uncertainties = list(
+            dict.fromkeys([*bull.unresolved_questions, *bear.unresolved_questions, *quant.unresolved_questions])
+        )[:4]
+
+        return JudgeDecision(
+            direction=direction,
+            final_thesis=(
+                f"Balanced Verdict ({direction}) for {brief.company_name} ({brief.symbol}): "
+                f"Bull case cites relative performance and fundamentals, while Bear highlights volatility ({ann_vol:.2f}%) "
+                f"and downside/coverage risks. Quant indicators show 3M excess return of {rel_3m:+.2f} pts vs NIFTY 50 "
+                f"and multi-source sentiment of {combined_sent:+.3f}. Unresolved disagreements remain preserved below."
+            ),
+            areas_of_agreement=agreements,
+            key_disagreements=disagreements,
+            strongest_arguments=strongest,
+            rejected_claims=[],
+            unresolved_uncertainties=uncertainties,
+            reasoning=(
+                f"Net directional score={score} from 3M relative strength ({rel_3m:+.2f}%), spot vs 20D SMA, "
+                f"multi-source sentiment ({combined_sent:+.3f}), and volatility adjustment ({ann_vol:.2f}%)."
+            ),
+            evidence_ids=all_ev_ids[:10],
+        )
