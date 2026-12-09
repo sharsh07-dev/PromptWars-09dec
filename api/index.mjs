@@ -1,7 +1,7 @@
 import { getProviderChain } from "./_lib/llm.mjs";
 import { getCompanyDetail, getIndexQuote, getMarketOverview, getQuote, getStockHistory, searchCompanies } from "./_lib/providers.mjs";
 import { evaluateGuardrail } from "./_lib/engines.mjs";
-import { checkRateLimit, loadStore, readJsonBody, resetRateLimiter, saveStore, sendJson } from "./_lib/store.mjs";
+import { HttpPayloadError, checkRateLimit, loadStore, readJsonBody, resetRateLimiter, saveStore, sendJson } from "./_lib/store.mjs";
 import { commitForecastFlow, evaluateForecastsFlow, getForecastPerformanceFlow, runDebateFlow, runResearchFlow } from "./_lib/researchFlow.mjs";
 import { buildPortfolioSummary, proposeAllocationFlow, resetPortfolioFlow, runShockFlow, stressTestFlow, uploadShockPdfFlow } from "./_lib/portfolioFlow.mjs";
 
@@ -110,16 +110,26 @@ export default async function handler(req, res) {
     if (pathname === "/api/v1/portfolio/reset" && method === "POST") return sendJson(res, 200, await resetPortfolioFlow());
 
     if (pathname === "/api/v1/shocks/upload-pdf" && method === "POST") {
+      const maxPdfBytes = 8 * 1024 * 1024;
       const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      return sendJson(res, 200, await uploadShockPdfFlow(Buffer.concat(chunks).toString("latin1")));
+      let total = 0;
+      for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += buf.length;
+        if (total > maxPdfBytes) throw new HttpPayloadError(413, "Uploaded file exceeds 8 MB limit.");
+        chunks.push(buf);
+      }
+      const rawLatin = Buffer.concat(chunks).toString("latin1");
+      if (!rawLatin.includes("%PDF-")) throw new HttpPayloadError(415, "Uploaded payload is not a valid PDF document.");
+      return sendJson(res, 200, await uploadShockPdfFlow(rawLatin));
     }
     if (pathname === "/api/v1/shocks/run" && method === "POST") return sendJson(res, 200, await runShockFlow(await readJsonBody(req)));
     if (pathname === "/api/v1/shocks" && method === "GET") return sendJson(res, 200, loadStore().shocks);
     if (pathname === "/api/v1/shocks/audit-logs/recent" && method === "GET") return sendJson(res, 200, loadStore().auditLogs);
 
     return sendJson(res, 404, { detail: `Endpoint ${method} ${pathname} not found.` });
-  } catch {
+  } catch (err) {
+    if (err instanceof HttpPayloadError) return sendJson(res, err.status, { detail: err.message });
     return sendJson(res, 500, { detail: "Internal server error." });
   }
 }

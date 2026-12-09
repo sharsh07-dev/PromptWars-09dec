@@ -124,46 +124,56 @@ class ProviderIndependentLLMAdapter:
             f"OUTPUT CONTRACT: Respond ONLY with valid JSON matching: {contract_hint}"
         )
 
-        for provider in chain:
-            for attempt in range(max_retries + 1):
-                try:
-                    if provider == "gemini":
-                        raw = await self._call_gemini(hardened_system, user_payload)
-                    elif provider == "groq":
-                        raw = await self._call_groq(hardened_system, user_payload)
-                    elif provider == "grok":
-                        raw = await self._call_grok(hardened_system, user_payload)
-                    else:
-                        raw = await self._call_openai(hardened_system, user_payload)
-                    cleaned = _extract_json_block(raw)
-                    parsed = schema.model_validate_json(cleaned)
-                    model_id = f"{provider}:{self._provider_model_name(provider)}"
-                    if hasattr(parsed, "model_info"):
-                        setattr(parsed, "model_info", model_id)
-                    if hasattr(parsed, "execution_mode"):
-                        setattr(parsed, "execution_mode", "llm")
-                    self.last_used_provider = provider
-                    self.last_used_model = self._provider_model_name(provider)
-                    if self.fallback_errors:
-                        self.last_error = None  # Recovered seamlessly via cloud fallback provider
-                    return parsed
-                except (httpx.HTTPError, ValidationError, json.JSONDecodeError, LLMGenerationError, KeyError, IndexError) as exc:
-                    msg = f"{provider} attempt {attempt + 1} failed: {exc}"
-                    self.fallback_errors.append(msg)
-                    logger.warning("%s", _redact_secrets(msg))
+        limits = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+        async with httpx.AsyncClient(timeout=30.0, limits=limits) as client:
+            for provider in chain:
+                for attempt in range(max_retries + 1):
+                    try:
+                        if provider == "gemini":
+                            raw = await self._call_gemini(hardened_system, user_payload, client=client)
+                        elif provider == "groq":
+                            raw = await self._call_groq(hardened_system, user_payload, client=client)
+                        elif provider == "grok":
+                            raw = await self._call_grok(hardened_system, user_payload, client=client)
+                        else:
+                            raw = await self._call_openai(hardened_system, user_payload, client=client)
+                        cleaned = _extract_json_block(raw)
+                        parsed = schema.model_validate_json(cleaned)
+                        model_id = f"{provider}:{self._provider_model_name(provider)}"
+                        if hasattr(parsed, "model_info"):
+                            setattr(parsed, "model_info", model_id)
+                        if hasattr(parsed, "execution_mode"):
+                            setattr(parsed, "execution_mode", "llm")
+                        self.last_used_provider = provider
+                        self.last_used_model = self._provider_model_name(provider)
+                        if self.fallback_errors:
+                            self.last_error = None  # Recovered seamlessly via cloud fallback provider
+                        return parsed
+                    except (httpx.HTTPError, ValidationError, json.JSONDecodeError, LLMGenerationError, KeyError, IndexError) as exc:
+                        msg = f"{provider} attempt {attempt + 1} failed: {exc}"
+                        self.fallback_errors.append(msg)
+                        logger.warning("%s", _redact_secrets(msg))
 
         self.last_error = _redact_secrets(" | ".join(self.fallback_errors[-4:]))
         logger.warning("Falling back to deterministic synthesizer after all cloud LLMs failed: %s", self.last_error)
         return None
 
-    async def _call_openai(self, system_prompt: str, user_payload: str) -> str:
-        url = "https://api.openai.com/v1/chat/completions"
+    async def _call_openai_compat(
+        self,
+        *,
+        url: str,
+        api_key: str | None,
+        model: str,
+        system_prompt: str,
+        user_payload: str,
+        client: httpx.AsyncClient | None = None,
+    ) -> str:
         headers = {
-            "Authorization": f"Bearer {self.settings.openai_api_key}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
         body = {
-            "model": self.settings.llm_model,
+            "model": model,
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
             "messages": [
@@ -171,57 +181,56 @@ class ProviderIndependentLLMAdapter:
                 {"role": "user", "content": user_payload},
             ],
         }
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        if client is not None:
             resp = await client.post(url, headers=headers, json=body)
             resp.raise_for_status()
             data = resp.json()
+        else:
+            async with httpx.AsyncClient(timeout=30.0) as tmp_client:
+                resp = await tmp_client.post(url, headers=headers, json=body)
+                resp.raise_for_status()
+                data = resp.json()
         return str(data["choices"][0]["message"]["content"])
 
-    async def _call_groq(self, system_prompt: str, user_payload: str) -> str:
-        key = self._effective_groq_key()
-        url = "https://api.groq.com/openai/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-        }
-        body = {
-            "model": self.settings.groq_model,
-            "temperature": 0.2,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_payload},
-            ],
-        }
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(url, headers=headers, json=body)
-            resp.raise_for_status()
-            data = resp.json()
-        return str(data["choices"][0]["message"]["content"])
+    async def _call_openai(
+        self, system_prompt: str, user_payload: str, *, client: httpx.AsyncClient | None = None
+    ) -> str:
+        return await self._call_openai_compat(
+            url="https://api.openai.com/v1/chat/completions",
+            api_key=self.settings.openai_api_key,
+            model=self.settings.llm_model,
+            system_prompt=system_prompt,
+            user_payload=user_payload,
+            client=client,
+        )
 
-    async def _call_grok(self, system_prompt: str, user_payload: str) -> str:
-        key = self._effective_xai_key()
-        url = "https://api.x.ai/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-        }
-        body = {
-            "model": self.settings.grok_model,
-            "temperature": 0.2,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_payload},
-            ],
-        }
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(url, headers=headers, json=body)
-            resp.raise_for_status()
-            data = resp.json()
-        return str(data["choices"][0]["message"]["content"])
+    async def _call_groq(
+        self, system_prompt: str, user_payload: str, *, client: httpx.AsyncClient | None = None
+    ) -> str:
+        return await self._call_openai_compat(
+            url="https://api.groq.com/openai/v1/chat/completions",
+            api_key=self._effective_groq_key(),
+            model=self.settings.groq_model,
+            system_prompt=system_prompt,
+            user_payload=user_payload,
+            client=client,
+        )
 
-    async def _call_gemini(self, system_prompt: str, user_payload: str) -> str:
+    async def _call_grok(
+        self, system_prompt: str, user_payload: str, *, client: httpx.AsyncClient | None = None
+    ) -> str:
+        return await self._call_openai_compat(
+            url="https://api.x.ai/v1/chat/completions",
+            api_key=self._effective_xai_key(),
+            model=self.settings.grok_model,
+            system_prompt=system_prompt,
+            user_payload=user_payload,
+            client=client,
+        )
+
+    async def _call_gemini(
+        self, system_prompt: str, user_payload: str, *, client: httpx.AsyncClient | None = None
+    ) -> str:
         model = self.settings.gemini_model
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         headers = {
@@ -236,10 +245,15 @@ class ProviderIndependentLLMAdapter:
                 "responseMimeType": "application/json",
             },
         }
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        if client is not None:
             resp = await client.post(url, headers=headers, json=body)
             resp.raise_for_status()
             data = resp.json()
+        else:
+            async with httpx.AsyncClient(timeout=30.0) as tmp_client:
+                resp = await tmp_client.post(url, headers=headers, json=body)
+                resp.raise_for_status()
+                data = resp.json()
         candidates = data.get("candidates") or []
         if not candidates:
             raise LLMGenerationError("Gemini returned empty candidates")

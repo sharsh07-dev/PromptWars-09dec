@@ -7,6 +7,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urljoin
 
 import pymupdf  # PyMuPDF
 import httpx
@@ -118,9 +119,11 @@ class FilingsProvider:
         self.settings = settings or get_settings()
 
     _shared_cache: dict[str, tuple[float, Any]] = {}
+    _MAX_CACHE_ENTRIES = 256
 
     @classmethod
     def clear_cache(cls) -> None:
+        """Clear shared RSS/SEC metadata cache (for isolated tests)."""
         cls._shared_cache.clear()
 
     def _cache_get(self, key: str, ttl_sec: float) -> Any | None:
@@ -134,7 +137,38 @@ class FilingsProvider:
         return val
 
     def _cache_set(self, key: str, value: Any) -> None:
+        if len(self._shared_cache) >= self._MAX_CACHE_ENTRIES:
+            now = time.monotonic()
+            expired = [k for k, (ts, _) in self._shared_cache.items() if now - ts > 120.0]
+            for k in expired:
+                self._shared_cache.pop(k, None)
+            while len(self._shared_cache) >= self._MAX_CACHE_ENTRIES:
+                self._shared_cache.pop(next(iter(self._shared_cache)))
         self._shared_cache[key] = (time.monotonic(), value)
+
+    async def _safe_get_with_redirects(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        *,
+        allowed_domains: list[str] | None = None,
+        max_hops: int = 3,
+    ) -> httpx.Response:
+        """Fetch an external URL while re-validating every redirect hop against SSRF rules."""
+        cur_url = url
+        for _ in range(max_hops + 1):
+            check = SecurityGuard.validate_external_url(cur_url, allowed_domains=allowed_domains)
+            if not check.allowed:
+                raise PermissionError(f"Blocked redirect/URL: {check.reason}")
+            resp = await client.get(cur_url, headers={"User-Agent": "Mozilla/5.0"}, follow_redirects=False)
+            if resp.status_code in {301, 302, 303, 307, 308}:
+                loc = resp.headers.get("location")
+                if not loc:
+                    raise ValueError(f"HTTP {resp.status_code} redirect missing Location header")
+                cur_url = urljoin(cur_url, loc)
+                continue
+            return resp
+        raise ValueError("Exceeded maximum HTTP redirect hops")
 
     async def _fetch_xml_items_cached(self, feed_url: str, ttl_sec: float = 120.0) -> tuple[list[dict[str, str]], str | None]:
         cache_key = f"rss:{feed_url}"
@@ -230,8 +264,10 @@ class FilingsProvider:
 
             if url.lower().endswith(".pdf") and self._is_allowed_filing_url(url):
                 try:
-                    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
-                        pdf_resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+                    async with httpx.AsyncClient(timeout=12.0) as client:
+                        pdf_resp = await self._safe_get_with_redirects(
+                            client, url, allowed_domains=self.settings.allowed_filing_domains
+                        )
                         pdf_resp.raise_for_status()
                         pdf_bytes = pdf_resp.content
                     if len(pdf_bytes) > self.settings.max_pdf_bytes:
@@ -548,12 +584,16 @@ class FilingsProvider:
             return False, url_check.reason, ""
 
         try:
-            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-                resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await self._safe_get_with_redirects(
+                    client, url, allowed_domains=self.settings.allowed_filing_domains
+                )
                 if resp.status_code != 200:
                     return False, f"Primary source URL returned HTTP {resp.status_code} (not found/unverified).", ""
                 raw_bytes = resp.content[: self.settings.max_pdf_bytes]
                 ctype = (resp.headers.get("content-type") or "").lower()
+        except PermissionError as exc:
+            return False, str(exc), ""
         except Exception as exc:
             return False, f"Failed to fetch primary URL ({type(exc).__name__}).", ""
 

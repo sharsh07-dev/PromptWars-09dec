@@ -30,6 +30,7 @@ _RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 RATE_LIMIT_WINDOW_SEC = 60.0
 RATE_LIMIT_READ_PER_MIN = 180
 RATE_LIMIT_WRITE_PER_MIN = 45
+MAX_RATE_BUCKETS = 10000
 
 
 def reset_rate_limiter() -> None:
@@ -68,6 +69,12 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
         bucket_key = f"{client_ip}:{'w' if is_write else 'r'}"
         limit = RATE_LIMIT_WRITE_PER_MIN if is_write else RATE_LIMIT_READ_PER_MIN
         now = time.monotonic()
+        if bucket_key not in _RATE_BUCKETS and len(_RATE_BUCKETS) >= MAX_RATE_BUCKETS:
+            stale_keys = [k for k, q in _RATE_BUCKETS.items() if not q or now - q[-1] > RATE_LIMIT_WINDOW_SEC]
+            for k in stale_keys:
+                _RATE_BUCKETS.pop(k, None)
+            while len(_RATE_BUCKETS) >= MAX_RATE_BUCKETS:
+                _RATE_BUCKETS.pop(next(iter(_RATE_BUCKETS)))
         dq = _RATE_BUCKETS[bucket_key]
         while dq and now - dq[0] > RATE_LIMIT_WINDOW_SEC:
             dq.popleft()

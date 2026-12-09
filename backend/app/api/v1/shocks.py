@@ -49,9 +49,20 @@ async def upload_shock_pdf(
     db: AsyncSession = Depends(get_db),
     service: MarketShockService = Depends(get_shock_service),
 ) -> dict:
-    pdf_bytes = await file.read()
-    if len(pdf_bytes) > 8 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="PDF file exceeds 8 MB limit.")
+    max_bytes = 8 * 1024 * 1024
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail="PDF file exceeds 8 MB limit.")
+        chunks.append(chunk)
+    pdf_bytes = b"".join(chunks)
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(status_code=415, detail="Uploaded file is not a valid PDF document.")
     return await service.run_shock(
         db,
         symbol=symbol,

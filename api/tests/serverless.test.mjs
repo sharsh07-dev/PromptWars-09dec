@@ -161,3 +161,42 @@ test("serverless /api/v1/forecasts/evaluate returns structured resolution summar
   assert.ok(Array.isArray(out.json.resolved_ids));
 });
 
+test("serverless SSRF blocks redirect bypasses, IPv6/RFC1918 ranges, and non-PDF uploads", async () => {
+  const { validateExternalUrl, fetchAndVerifyPrimaryUrl } = await import("../_lib/providers.mjs");
+  assert.equal(validateExternalUrl("https://user:pass@www.rbi.org.in/a").allowed, false);
+  assert.equal(validateExternalUrl("https://[fd00::1]/secret").allowed, false);
+  assert.equal(validateExternalUrl("http://172.16.0.5/internal").allowed, false);
+
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response("", { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data" } });
+    const redirRes = await fetchAndVerifyPrimaryUrl("https://www.rbi.org.in/press.html");
+    assert.equal(redirRes.verified, false);
+    assert.match(redirRes.reason, /blocked/i);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  resetRateLimiter();
+  const req = new EventEmitter();
+  req.method = "POST";
+  req.url = "/api/v1/shocks/upload-pdf";
+  req.headers = { "x-forwarded-for": "10.0.0.2" };
+  req.socket = { remoteAddress: "10.0.0.2" };
+  req[Symbol.asyncIterator] = async function* () {
+    yield Buffer.from("not-a-pdf-header");
+  };
+  let statusCode = 200;
+  let body = "";
+  const res = {
+    set statusCode(c) { statusCode = c; },
+    get statusCode() { return statusCode; },
+    setHeader() {},
+    end(c) { if (c) body += String(c); },
+  };
+  await handler(req, res);
+  assert.equal(statusCode, 415);
+  assert.match(body, /valid PDF/i);
+});
+
+

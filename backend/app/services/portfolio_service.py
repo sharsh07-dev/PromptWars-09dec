@@ -24,8 +24,12 @@ class PortfolioService:
     def __init__(self, market_provider: NSEMarketDataProvider | None = None) -> None:
         self.market_provider = market_provider or NSEMarketDataProvider()
 
-    async def get_or_create_portfolio(self, db: AsyncSession) -> Portfolio:
-        res = await db.execute(select(Portfolio).order_by(Portfolio.created_at.asc()).limit(1))
+    async def get_or_create_portfolio(self, db: AsyncSession, *, lock_for_update: bool = False) -> Portfolio:
+        """Load the default paper portfolio, optionally locking the row against concurrent balance races."""
+        stmt = select(Portfolio).order_by(Portfolio.created_at.asc()).limit(1)
+        if lock_for_update and db.bind and db.bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        res = await db.execute(stmt)
         portfolio = res.scalar_one_or_none()
         if portfolio is not None:
             return portfolio
@@ -214,7 +218,7 @@ class PortfolioService:
         run_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         sym = symbol.strip().upper()
-        portfolio = await self.get_or_create_portfolio(db)
+        portfolio = await self.get_or_create_portfolio(db, lock_for_update=True)
         positions = await self._load_positions(db, portfolio.id)
         await self._refresh_positions_mtm(db, portfolio, positions)
 

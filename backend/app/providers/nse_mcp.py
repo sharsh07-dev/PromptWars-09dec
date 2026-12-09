@@ -50,6 +50,12 @@ class NSEMarketDataProvider(MarketDataProvider):
         return None
 
     def _cache_set(self, key: str, value: Any) -> Any:
+        if len(self._ttl_cache) >= 256:
+            now = time.monotonic()
+            for k in [k for k, (ts, _) in self._ttl_cache.items() if now - ts > 600.0]:
+                self._ttl_cache.pop(k, None)
+            while len(self._ttl_cache) >= 256:
+                self._ttl_cache.pop(next(iter(self._ttl_cache)))
         self._ttl_cache[key] = (time.monotonic(), value)
         return value
 

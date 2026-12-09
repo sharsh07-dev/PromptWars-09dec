@@ -4,7 +4,16 @@ import fs from "node:fs";
 const STORE_FILE = "/tmp/signaldesk-store.json";
 const RATE_LIMIT_READ_PER_MIN = 180;
 const RATE_LIMIT_WRITE_PER_MIN = 45;
+const MAX_RATE_BUCKETS = 10000;
+const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const rateBuckets = new Map();
+
+export class HttpPayloadError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function defaultStore() {
   return {
@@ -59,10 +68,20 @@ export function saveStore(store) {
 export async function readJsonBody(req) {
   if (req.body && typeof req.body === "object") return req.body;
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_JSON_BODY_BYTES) throw new HttpPayloadError(413, "Request JSON payload exceeds 1 MB limit.");
+    chunks.push(buf);
+  }
   const raw = Buffer.concat(chunks).toString("utf8");
   if (!raw) return {};
-  return JSON.parse(raw);
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new HttpPayloadError(400, "Malformed JSON request body.");
+  }
 }
 
 export function resetRateLimiter() {
@@ -77,6 +96,15 @@ export function checkRateLimit(req) {
   const limit = isWrite ? RATE_LIMIT_WRITE_PER_MIN : RATE_LIMIT_READ_PER_MIN;
   const bucketKey = `${ip}:${isWrite ? "w" : "r"}`;
   const now = Date.now();
+  if (!rateBuckets.has(bucketKey) && rateBuckets.size >= MAX_RATE_BUCKETS) {
+    for (const [k, arr] of rateBuckets.entries()) {
+      if (arr.length === 0 || now - arr[arr.length - 1] >= 60_000) rateBuckets.delete(k);
+    }
+    while (rateBuckets.size >= MAX_RATE_BUCKETS) {
+      const oldestKey = rateBuckets.keys().next().value;
+      rateBuckets.delete(oldestKey);
+    }
+  }
   const prev = (rateBuckets.get(bucketKey) || []).filter((t) => now - t < 60_000);
   if (prev.length >= limit) {
     rateBuckets.set(bucketKey, prev);

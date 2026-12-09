@@ -851,14 +851,24 @@ export function validateExternalUrl(url) {
     if (!["http:", "https:"].includes(u.protocol)) {
       return { allowed: false, reason: `Blocked scheme '${u.protocol}'.`, domain: null };
     }
-    const host = u.hostname.toLowerCase();
+    if (u.username || u.password) {
+      return { allowed: false, reason: "Blocked embedded credentials in URL.", domain: null };
+    }
+    const rawHost = u.hostname.toLowerCase();
+    const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+    const isRfc1918_172 = /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    const isPrivateV6 =
+      host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd");
     if (
       host === "localhost" ||
       host === "127.0.0.1" ||
+      host.startsWith("127.") ||
       host === "0.0.0.0" ||
       host.startsWith("10.") ||
       host.startsWith("192.168.") ||
       host.startsWith("169.254.") ||
+      isRfc1918_172 ||
+      isPrivateV6 ||
       host.endsWith(".local")
     ) {
       return { allowed: false, reason: `Blocked local/private host '${host}'.`, domain: host };
@@ -872,12 +882,32 @@ export function validateExternalUrl(url) {
 }
 
 export async function fetchAndVerifyPrimaryUrl(url) {
-  const check = validateExternalUrl(url);
-  if (!check.allowed) return { verified: false, reason: check.reason, text: "" };
+  let curUrl = url;
   const t = withTimeout(7500);
   try {
-    const resp = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "follow", signal: t.signal });
+    let resp = null;
+    for (let hop = 0; hop < 4; hop++) {
+      const check = validateExternalUrl(curUrl);
+      if (!check.allowed) {
+        t.clear();
+        return { verified: false, reason: check.reason, text: "" };
+      }
+      resp = await fetch(curUrl, { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: t.signal });
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get("location");
+        if (!loc) {
+          t.clear();
+          return { verified: false, reason: `Redirect HTTP ${resp.status} missing Location header.`, text: "" };
+        }
+        curUrl = new URL(loc, curUrl).toString();
+        continue;
+      }
+      break;
+    }
     t.clear();
+    if (!resp || resp.status >= 300 && resp.status < 400) {
+      return { verified: false, reason: "Exceeded maximum redirect hops.", text: "" };
+    }
     if (resp.status !== 200) {
       return { verified: false, reason: `Primary source URL returned HTTP ${resp.status} (not found/unverified).`, text: "" };
     }

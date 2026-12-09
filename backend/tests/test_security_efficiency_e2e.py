@@ -417,4 +417,43 @@ def test_compact_llm_brief_prevents_groq_413_and_invalid_quote_returns_404():
         reset_rate_limiter()
 
 
+@pytest.mark.asyncio
+async def test_ssrf_redirect_bypass_and_non_pdf_upload_rejected():
+    import httpx
+    import respx
+    from app.providers.filings_provider import FilingsProvider
+
+    provider = FilingsProvider(Settings())
+    with respx.mock() as mock:
+        mock.get("https://nsearchives.nseindia.com/corporate/redirect.pdf").mock(
+            return_value=httpx.Response(
+                302, headers={"Location": "http://169.254.169.254/latest/meta-data"}
+            )
+        )
+        ok, reason, _ = await provider.fetch_and_verify_primary_url(
+            "https://nsearchives.nseindia.com/corporate/redirect.pdf"
+        )
+    assert ok is False
+    assert "blocked" in reason.lower()
+
+    reset_rate_limiter()
+
+    async def _fake_db():
+        yield object()
+
+    app.dependency_overrides[get_db] = _fake_db
+    try:
+        with TestClient(app) as client:
+            bad_upload = client.post(
+                "/api/v1/shocks/upload-pdf",
+                data={"symbol": "INFY", "shock_type": "poisoned_document", "title": "Not a PDF"},
+                files={"file": ("malware.exe", b"MZ\x90\x00not-a-pdf", "application/pdf")},
+            )
+            assert bad_upload.status_code == 415
+    finally:
+        app.dependency_overrides.clear()
+        reset_rate_limiter()
+
+
+
 

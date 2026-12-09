@@ -18,6 +18,7 @@ import {
 import { getHealth } from "./lib/api";
 import { useAppStore, type ActiveTab } from "./store/useAppStore";
 import { MarketOverviewPanel } from "./components/MarketOverviewPanel";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const CompanyExplorer = lazy(() =>
   import("./components/CompanyExplorer").then((m) => ({ default: m.CompanyExplorer }))
@@ -338,16 +339,18 @@ export function App() {
       </section>
 
       <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 focus:outline-none">
-        <Suspense fallback={<PanelLoader />}>
-          {activeTab === "dashboard" && <MarketOverviewPanel />}
-          {activeTab === "explore" && <CompanyExplorer />}
-          {activeTab === "research" && <ResearchReportPanel />}
-          {activeTab === "forecasts" && <ForecastCentrePanel />}
-          {activeTab === "portfolio" && <PaperPortfolioPanel />}
-          {activeTab === "shocks" && <MarketShockArenaPanel />}
-          {activeTab === "evidence" && <EvidenceExplorerPanel />}
-          {activeTab === "settings" && <SettingsPanel />}
-        </Suspense>
+        <ErrorBoundary resetKey={activeTab}>
+          <Suspense fallback={<PanelLoader />}>
+            {activeTab === "dashboard" && <MarketOverviewPanel />}
+            {activeTab === "explore" && <CompanyExplorer />}
+            {activeTab === "research" && <ResearchReportPanel />}
+            {activeTab === "forecasts" && <ForecastCentrePanel />}
+            {activeTab === "portfolio" && <PaperPortfolioPanel />}
+            {activeTab === "shocks" && <MarketShockArenaPanel />}
+            {activeTab === "evidence" && <EvidenceExplorerPanel />}
+            {activeTab === "settings" && <SettingsPanel />}
+          </Suspense>
+        </ErrorBoundary>
       </main>
 
       <footer className="border-t border-[#E5E5E5] bg-[#FFFFFF] py-3">

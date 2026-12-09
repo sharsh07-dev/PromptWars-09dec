@@ -17,6 +17,10 @@ async def init_db() -> None:
                 "ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS target_range_json JSON;",
                 "ALTER TABLE paper_transactions ADD COLUMN IF NOT EXISTS quote_citation_json JSON;",
                 "ALTER TABLE paper_transactions ADD COLUMN IF NOT EXISTS post_trade_snapshot_json JSON;",
+                "CREATE INDEX IF NOT EXISTS ix_research_runs_created_at ON research_runs (created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_forecasts_outcome_eval ON forecasts (outcome_status, evaluation_date);",
+                "CREATE INDEX IF NOT EXISTS ix_paper_tx_created_at ON paper_transactions (portfolio_id, created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_created_at ON audit_logs (created_at DESC);",
             ]
             for stmt in statements:
                 await conn.execute(text(stmt))
