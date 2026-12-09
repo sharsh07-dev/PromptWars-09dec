@@ -3,6 +3,7 @@ import hashlib
 import logging
 import math
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -136,6 +137,49 @@ class FilingsProvider:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
 
+    _shared_cache: dict[str, tuple[float, Any]] = {}
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        cls._shared_cache.clear()
+
+    def _cache_get(self, key: str, ttl_sec: float) -> Any | None:
+        entry = self._shared_cache.get(key)
+        if not entry:
+            return None
+        ts, val = entry
+        if (time.monotonic() - ts) > ttl_sec:
+            self._shared_cache.pop(key, None)
+            return None
+        return val
+
+    def _cache_set(self, key: str, value: Any) -> None:
+        self._shared_cache[key] = (time.monotonic(), value)
+
+    async def _fetch_xml_items_cached(self, feed_url: str, ttl_sec: float = 120.0) -> tuple[list[dict[str, str]], str | None]:
+        cache_key = f"rss:{feed_url}"
+        cached = self._cache_get(cache_key, ttl_sec=ttl_sec)
+        if cached is not None:
+            return cached, None
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                resp = await client.get(feed_url, headers={"User-Agent": "Mozilla/5.0"})
+                resp.raise_for_status()
+            root = ET.fromstring(resp.content)
+            parsed = [
+                {
+                    "title": (it.findtext("title") or "").strip(),
+                    "link": (it.findtext("link") or "").strip(),
+                    "desc": (it.findtext("description") or "").strip(),
+                    "pub_raw": (it.findtext("pubDate") or "").strip(),
+                }
+                for it in root.findall(".//item")
+            ]
+            self._cache_set(cache_key, parsed)
+            return parsed, None
+        except Exception as exc:
+            return [], f"{feed_url}: {type(exc).__name__}"
+
     def _is_allowed_filing_url(self, url: str) -> bool:
         return SecurityGuard.validate_external_url(
             url, allowed_domains=self.settings.allowed_filing_domains
@@ -156,21 +200,17 @@ class FilingsProvider:
         matched_items: list[dict[str, Any]] = []
         feed_errors: list[str] = []
 
-        for feed_url in [self.settings.nse_announcements_rss_url, self.settings.nse_financial_results_rss_url]:
-            try:
-                async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                    resp = await client.get(feed_url, headers={"User-Agent": "Mozilla/5.0"})
-                    resp.raise_for_status()
-                root = ET.fromstring(resp.content)
-            except Exception as exc:
-                feed_errors.append(f"{feed_url}: {type(exc).__name__}")
+        feed_urls = [self.settings.nse_announcements_rss_url, self.settings.nse_financial_results_rss_url]
+        feed_results = await asyncio.gather(*(self._fetch_xml_items_cached(u) for u in feed_urls))
+        for items, err in feed_results:
+            if err:
+                feed_errors.append(err)
                 continue
-
-            for item in root.findall(".//item"):
-                title = (item.findtext("title") or "").strip()
-                link = (item.findtext("link") or "").strip()
-                desc = (item.findtext("description") or "").strip()
-                pub_raw = (item.findtext("pubDate") or "").strip()
+            for item in items:
+                title = item["title"]
+                link = item["link"]
+                desc = item["desc"]
+                pub_raw = item["pub_raw"]
                 if not title or not link:
                     continue
 
@@ -397,9 +437,12 @@ class FilingsProvider:
 
         try:
             async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-                tickers_resp = await client.get(self.settings.sec_company_tickers_url, headers=headers)
-                tickers_resp.raise_for_status()
-                tickers_data = tickers_resp.json()
+                tickers_data = self._cache_get("sec_company_tickers", ttl_sec=3600.0)
+                if tickers_data is None:
+                    tickers_resp = await client.get(self.settings.sec_company_tickers_url, headers=headers)
+                    tickers_resp.raise_for_status()
+                    tickers_data = tickers_resp.json()
+                    self._cache_set("sec_company_tickers", tickers_data)
 
                 matched_cik: str | None = None
                 matched_title = company_name or sym
@@ -479,45 +522,42 @@ class FilingsProvider:
             ("RBI Official Press Release", self.settings.rbi_press_rss_url, "RBI"),
             ("SEBI Official Feed", self.settings.sebi_rss_url, "SEBI"),
         ]
-        for publisher, feed_url, sym_tag in feeds:
-            try:
-                async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-                    resp = await client.get(feed_url, headers={"User-Agent": "Mozilla/5.0"})
-                    resp.raise_for_status()
-                root = ET.fromstring(resp.content)
-                statuses[sym_tag] = "available"
-                for item in root.findall(".//item")[:max_items]:
-                    title = (item.findtext("title") or "").strip()
-                    link = (item.findtext("link") or "").strip()
-                    desc = re.sub(r"<[^>]+>", " ", (item.findtext("description") or "")).strip()
-                    pub_raw = (item.findtext("pubDate") or "").strip()
-                    if not title or not link:
-                        continue
-                    excerpt_raw = f"{title}. {desc}"[:900].strip()
-                    scan = SecurityGuard.scan_and_sanitize(excerpt_raw)
-                    records.append(
-                        FilingDocumentRecord(
-                            symbol=sym_tag,
-                            publisher=publisher,
-                            source_type="regulatory_release",
-                            title=title,
-                            document_url=link,
-                            document_hash=hashlib.sha256(f"{link}|{title}".encode("utf-8")).hexdigest(),
-                            published_at=_parse_nse_rss_date(pub_raw),
-                            retrieved_at=retrieved_at,
-                            page_count=1,
-                            chunks=[
-                                FilingPageChunk(
-                                    page_number=1,
-                                    section=f"{sym_tag} Official Release",
-                                    excerpt=scan.sanitized_text,
-                                )
-                            ],
-                            extraction_status="official_rss",
-                        )
+        fetched_feeds = await asyncio.gather(*(self._fetch_xml_items_cached(u) for _, u, _ in feeds))
+        for (publisher, _feed_url, sym_tag), (items, err) in zip(feeds, fetched_feeds):
+            if err:
+                statuses[sym_tag] = f"unavailable ({err.split(': ')[-1]})"
+                continue
+            statuses[sym_tag] = "available"
+            for item in items[:max_items]:
+                title = item["title"]
+                link = item["link"]
+                desc = re.sub(r"<[^>]+>", " ", item["desc"]).strip()
+                pub_raw = item["pub_raw"]
+                if not title or not link:
+                    continue
+                excerpt_raw = f"{title}. {desc}"[:900].strip()
+                scan = SecurityGuard.scan_and_sanitize(excerpt_raw)
+                records.append(
+                    FilingDocumentRecord(
+                        symbol=sym_tag,
+                        publisher=publisher,
+                        source_type="regulatory_release",
+                        title=title,
+                        document_url=link,
+                        document_hash=hashlib.sha256(f"{link}|{title}".encode("utf-8")).hexdigest(),
+                        published_at=_parse_nse_rss_date(pub_raw),
+                        retrieved_at=retrieved_at,
+                        page_count=1,
+                        chunks=[
+                            FilingPageChunk(
+                                page_number=1,
+                                section=f"{sym_tag} Official Release",
+                                excerpt=scan.sanitized_text,
+                            )
+                        ],
+                        extraction_status="official_rss",
                     )
-            except Exception as exc:
-                statuses[sym_tag] = f"unavailable ({type(exc).__name__})"
+                )
 
         return records, statuses
 

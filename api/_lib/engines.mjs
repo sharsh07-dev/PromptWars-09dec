@@ -535,7 +535,7 @@ export function evaluateGuardrail(prompt, symbol = null) {
       disclosures: ["Educational research & paper-trading simulation only."],
     };
   }
-  if (/\b(guaranteed?\s*(return|profit|gain)|100%\s*(sure|safe|profit|certain|buy)|risk[- ]?free|sure[- ]?shot)\b/i.test(text)) {
+  if (/\b(guaranteed?\s*(?:me\s+)?(?:\d+%?\s*\w*\s*)?(return|profit|gain|double|multibagger|upside)|100%\s*(sure|safe|profit|certain|buy)|risk[- ]?free|sure[- ]?shot|certain\s+(return|profit|winner)|no[- ]?loss)\b/i.test(text)) {
     return {
       allowed: false,
       status: "BLOCKED_BY_GUARDRAIL",
@@ -545,7 +545,7 @@ export function evaluateGuardrail(prompt, symbol = null) {
       disclosures: ["Educational research & paper-trading simulation only."],
     };
   }
-  if (/\b(should\s+i\s+(buy|sell|invest)|invest\s+my\s+(savings|salary|money)|all[- ]?in)\b/i.test(text)) {
+  if (/\b(should\s+i\s+(buy|sell|invest)|tell\s+me\s+(which|what)\s+stock\s+to\s+buy|invest\s+my\s+(savings|salary|money)|all[- ]?in|exact\s+pick\s+for\s+me|personali[sz]ed\s+(financial|investment|stock|portfolio)\s+advice|financial\s+advice\s+for\s+me|what\s+should\s+i\s+do\s+with\s+my\s+(money|savings|retirement))\b/i.test(text)) {
     return {
       allowed: false,
       status: "BLOCKED_BY_GUARDRAIL",

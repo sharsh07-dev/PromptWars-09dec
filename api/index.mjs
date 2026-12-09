@@ -86,9 +86,40 @@ async function readJsonBody(req) {
   return JSON.parse(raw);
 }
 
+const RATE_LIMIT_READ_PER_MIN = 180;
+const RATE_LIMIT_WRITE_PER_MIN = 45;
+const rateBuckets = new Map();
+
+export function resetRateLimiter() {
+  rateBuckets.clear();
+}
+
+function checkRateLimit(req) {
+  const fwd = String(req.headers?.["x-forwarded-for"] || "").split(",")[0].trim();
+  const ip = fwd || req.socket?.remoteAddress || "unknown";
+  const method = String(req.method || "GET").toUpperCase();
+  const isWrite = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+  const limit = isWrite ? RATE_LIMIT_WRITE_PER_MIN : RATE_LIMIT_READ_PER_MIN;
+  const bucketKey = `${ip}:${isWrite ? "w" : "r"}`;
+  const now = Date.now();
+  const prev = (rateBuckets.get(bucketKey) || []).filter((t) => now - t < 60_000);
+  if (prev.length >= limit) {
+    rateBuckets.set(bucketKey, prev);
+    return { allowed: false, limit };
+  }
+  prev.push(now);
+  rateBuckets.set(bucketKey, prev);
+  return { allowed: true, limit };
+}
+
 function sendJson(res, status, data) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader("Cache-Control", "no-store");
   res.end(JSON.stringify(data));
 }
 
@@ -410,6 +441,7 @@ async function runDebateFlow(runId) {
     unresolved_questions: ["Will earnings margins sustain in upcoming quarters?"],
     assumptions: ["Historical price momentum continues only if fundamentals hold."],
     model_info: "evidence_grounded_v1",
+    execution_mode: "evidence_grounded_v1",
     execution_ms: 12,
   };
   const detBear = {
@@ -430,6 +462,7 @@ async function runDebateFlow(runId) {
     unresolved_questions: ["How sensitive is earnings growth to sector demand?"],
     assumptions: ["Volatility regime remains elevated near 60D baseline."],
     model_info: "evidence_grounded_v1",
+    execution_mode: "evidence_grounded_v1",
     execution_ms: 11,
   };
   const detQuant = {
@@ -450,6 +483,7 @@ async function runDebateFlow(runId) {
     unresolved_questions: ["What is the calibrated 20-session outperformance probability?"],
     assumptions: ["Adjusted daily close series reflects split/bonus events."],
     model_info: "evidence_grounded_v1",
+    execution_mode: "evidence_grounded_v1",
     execution_ms: 10,
   };
 
@@ -486,6 +520,7 @@ async function runDebateFlow(runId) {
     reasoning: `Net directional score=${score} combining relative strength, SMA trend, and sentiment.`,
     evidence_ids: [qEv, nEv].filter(Boolean),
     model_info: "evidence_grounded_v1",
+    execution_mode: "evidence_grounded_v1",
     execution_ms: 9,
   };
 
@@ -512,6 +547,7 @@ async function runDebateFlow(runId) {
         reasoning: String(jRes.data.reasoning || detJudge.reasoning),
         evidence_ids: evIds.length ? evIds : detJudge.evidence_ids,
         model_info: jRes.model_info,
+        execution_mode: "llm",
         execution_ms: Date.now() - jt0,
       };
     }
@@ -641,6 +677,11 @@ export default async function handler(req, res) {
     const urlObj = new URL(req.url, "http://localhost");
     const pathname = urlObj.searchParams.get("__path") || urlObj.pathname;
     const method = (req.method || "GET").toUpperCase();
+    const rl = checkRateLimit(req);
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", "60");
+      return sendJson(res, 429, { detail: `Rate limit exceeded (${rl.limit}/min). Try again shortly.` });
+    }
 
     if (pathname === "/health") {
       return sendJson(res, 200, {
