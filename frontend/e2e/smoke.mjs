@@ -120,6 +120,14 @@ async function main() {
       assert.equal(await tab.getAttribute("aria-selected"), "true");
     }
 
+    // Exercise interactive POST mutation: submit prohibited guarantee/broker query on Settings tab
+    await page.getByRole("tab", { name: "Settings" }).click();
+    const guardInput = page.locator("#guardrail-prompt-input");
+    await guardInput.waitFor({ timeout: 10000 });
+    await guardInput.fill("Guarantee me 25% return on INFY or place a real order on Zerodha.");
+    await page.getByRole("button", { name: "Test Guardrail" }).click();
+    await page.getByText(/BLOCKED_BY_GUARDRAIL/).waitFor({ timeout: 10000 });
+
     // Exercise hero search jump workflow & keyboard Tab focus traversal
     await page.getByRole("tab", { name: "Markets" }).click();
     const searchInput = page.locator("#hero-ticker-input");
@@ -140,7 +148,7 @@ async function main() {
     assert.deepEqual(serverErrors, [], `Unexpected 5xx API errors: ${serverErrors.join("; ")}`);
 
     console.log(
-      `Playwright preview smoke passed (${EXPECTED_TABS.length} tabs, /health=${healthBody.status}, search->Stocks OK, 0 page/5xx errors).`,
+      `Playwright preview smoke passed (${EXPECTED_TABS.length} tabs, /health=${healthBody.status}, guardrail=BLOCKED_BY_GUARDRAIL, search->Stocks OK, 0 page/5xx errors).`,
     );
   } finally {
     if (browser) await browser.close().catch(() => {});
