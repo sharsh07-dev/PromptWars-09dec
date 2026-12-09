@@ -373,3 +373,48 @@ def test_market_overview_and_evidence_routes_contract():
         reset_rate_limiter()
 
 
+def test_compact_llm_brief_prevents_groq_413_and_invalid_quote_returns_404():
+    from app.agents.research_agents import _build_compact_llm_brief
+    from app.agents.schemas import EvidenceBrief
+    from app.api.v1 import market as mkt_api
+    from app.providers.base import MarketQuote
+
+    heavy = EvidenceBrief(
+        run_id="run-1",
+        symbol="RELIANCE",
+        company_name="Reliance Industries Limited",
+        evidence_records=[
+            {"evidence_code": f"EV_{i:03d}", "source_type": "news_article", "exact_excerpt": "x" * 1000}
+            for i in range(1, 35)
+        ],
+    )
+    compact = _build_compact_llm_brief(heavy)
+    assert len(compact) < 12000  # Fits comfortably inside Groq token limits
+
+    reset_rate_limiter()
+
+    class _UnknownQuoteSvc:
+        async def get_quote(self, _db, symbol):
+            return MarketQuote(
+                symbol=symbol.upper(),
+                fetched_at=datetime.now(timezone.utc),
+                provider="NSE_MCP",
+                data_status="unavailable",
+                error_message=f"No quote returned for symbol '{symbol.upper()}'.",
+            )
+
+    async def _fake_db():
+        yield object()
+
+    app.dependency_overrides[get_db] = _fake_db
+    app.dependency_overrides[mkt_api.get_market_service] = lambda: _UnknownQuoteSvc()
+    try:
+        with TestClient(app) as client:
+            r = client.get("/api/v1/market/quote/ZZZZUNKNOWN99")
+            assert r.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+        reset_rate_limiter()
+
+
+

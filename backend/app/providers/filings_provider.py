@@ -6,7 +6,6 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from typing import Any
 
 import pymupdf  # PyMuPDF
@@ -15,6 +14,7 @@ import yfinance as yf
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
+from app.services.freshness import parse_rss_datetime
 from app.services.security_guard import SecurityGuard
 
 logger = logging.getLogger(__name__)
@@ -81,26 +81,6 @@ def _safe_float(val: Any) -> float | None:
         return None if math.isnan(f) or math.isinf(f) else round(f, 4)
     except (TypeError, ValueError):
         return None
-
-
-def _parse_nse_rss_date(raw: str | None) -> datetime | None:
-    if not raw:
-        return None
-    text = raw.strip()
-    try:
-        dt = parsedate_to_datetime(text)
-        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except Exception:
-        pass
-    for fmt in ("%d-%b-%Y %H:%M:%S", "%d-%b-%Y %H:%M", "%Y-%m-%d %H:%M:%S"):
-        try:
-            # NSE RSS timestamps are IST
-            from zoneinfo import ZoneInfo
-
-            return datetime.strptime(text, fmt).replace(tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc)
-        except ValueError:
-            continue
-    return None
 
 
 def _extract_pdf_chunks(pdf_bytes: bytes, max_pages: int) -> tuple[int, list[FilingPageChunk]]:
@@ -226,7 +206,7 @@ class FilingsProvider:
                             "title": title,
                             "link": link,
                             "desc": desc,
-                            "published_at": _parse_nse_rss_date(pub_raw),
+                            "published_at": parse_rss_datetime(pub_raw, default_ist=True),
                         }
                     )
 
@@ -545,7 +525,7 @@ class FilingsProvider:
                         title=title,
                         document_url=link,
                         document_hash=hashlib.sha256(f"{link}|{title}".encode("utf-8")).hexdigest(),
-                        published_at=_parse_nse_rss_date(pub_raw),
+                        published_at=parse_rss_datetime(pub_raw, default_ist=True),
                         retrieved_at=retrieved_at,
                         page_count=1,
                         chunks=[

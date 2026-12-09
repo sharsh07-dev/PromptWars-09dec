@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, Target } from "lucide-react";
-import { commitForecast, getForecastPerformance, listForecasts } from "../lib/api";
+import { CheckCircle2, Loader2, RefreshCw, Target } from "lucide-react";
+import { commitForecast, evaluateForecasts, getForecastPerformance, listForecasts } from "../lib/api";
 import { formatINR, formatNumber, formatTimestamp } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 
@@ -22,6 +22,14 @@ export function ForecastCentrePanel() {
 
   const commitMutation = useMutation({
     mutationFn: (sym: string) => commitForecast(sym),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["forecasts"] });
+      queryClient.invalidateQueries({ queryKey: ["forecast-performance"] });
+    },
+  });
+
+  const evaluateMutation = useMutation({
+    mutationFn: evaluateForecasts,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["forecasts"] });
       queryClient.invalidateQueries({ queryKey: ["forecast-performance"] });
@@ -76,8 +84,22 @@ export function ForecastCentrePanel() {
               )}
               {commitMutation.isPending ? "Calibrating…" : "Commit Forecast"}
             </button>
+            <button
+              type="button"
+              onClick={() => evaluateMutation.mutate()}
+              disabled={evaluateMutation.isPending}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#8E8E8E]/60 bg-[#FFFFFF] px-4 py-2 text-xs font-bold text-[#111111] hover:bg-[#F8F8F8] disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${evaluateMutation.isPending ? "animate-spin" : ""}`} />
+              {evaluateMutation.isPending ? "Evaluating…" : "Evaluate Matured"}
+            </button>
           </form>
         </div>
+        {evaluateMutation.data && (
+          <p className="mt-2 text-xs font-medium text-[#5D6E1E]">
+            Matured forecast evaluation complete: {evaluateMutation.data.evaluated_count} forecast(s) resolved.
+          </p>
+        )}
 
         {perf && (
           <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[#E5E5E5] pt-4 text-xs sm:grid-cols-5">

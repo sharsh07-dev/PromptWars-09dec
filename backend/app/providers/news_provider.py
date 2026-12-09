@@ -4,7 +4,6 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote_plus, urlparse
 
@@ -13,6 +12,7 @@ import yfinance as yf
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
+from app.services.freshness import parse_rss_datetime
 
 logger = logging.getLogger(__name__)
 
@@ -46,23 +46,6 @@ def _clean_html(text: str | None) -> str:
         return ""
     stripped = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", stripped).strip()
-
-
-def _parse_pub_date(raw: str | None) -> datetime | None:
-    if not raw:
-        return None
-    text = raw.strip()
-    try:
-        dt = parsedate_to_datetime(text)
-        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except Exception:
-        pass
-    for fmt in ("%Y%m%dT%H%M%SZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
-        try:
-            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
-        except ValueError:
-            continue
-    return None
 
 
 def _normalize_title_key(title: str) -> str:
@@ -148,7 +131,7 @@ class NewsProvider:
                     publisher=domain,
                     domain=domain,
                     source_feed="GDELT_DOC_2.0",
-                    published_at=_parse_pub_date(art.get("seendate")),
+                    published_at=parse_rss_datetime(art.get("seendate")),
                     retrieved_at=retrieved_at,
                     snippet=snippet,
                     document_hash=digest,
@@ -201,7 +184,7 @@ class NewsProvider:
                         publisher=publisher,
                         domain=domain,
                         source_feed="GOOGLE_NEWS_RSS",
-                        published_at=_parse_pub_date(item.findtext("pubDate")),
+                        published_at=parse_rss_datetime(item.findtext("pubDate")),
                         retrieved_at=retrieved_at,
                         snippet=snippet[:600],
                         document_hash=digest,
@@ -277,7 +260,7 @@ class NewsProvider:
                     publisher=publisher,
                     domain=domain,
                     source_feed="YFINANCE_NEWS",
-                    published_at=_parse_pub_date(str(pub_raw)) if pub_raw else None,
+                    published_at=parse_rss_datetime(str(pub_raw)) if pub_raw else None,
                     retrieved_at=retrieved_at,
                     snippet=snippet[:600],
                     document_hash=digest,

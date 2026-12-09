@@ -56,28 +56,98 @@ def _pick_metric_from_claims(brief: EvidenceBrief, keyword: str) -> dict[str, An
     return None
 
 
+def _build_compact_llm_brief(brief: EvidenceBrief) -> str:
+    """Serialize a token-bounded EvidenceBrief so Groq/Gemini failover never hits HTTP 413 payload limits."""
+    import json
+
+    sent = (brief.news_sentiment or {}).get("sentiment") or {}
+    compact = {
+        "run_id": brief.run_id,
+        "symbol": brief.symbol,
+        "company_name": brief.company_name,
+        "market_summary": {
+            "quote": (brief.market_summary or {}).get("quote"),
+            "technicals": (brief.market_summary or {}).get("technicals"),
+        },
+        "fundamentals": {
+            "trailing_pe": (brief.fundamentals or {}).get("trailing_pe"),
+            "trailing_eps": (brief.fundamentals or {}).get("trailing_eps"),
+            "market_cap": (brief.fundamentals or {}).get("market_cap"),
+            "quarterly_rows": ((brief.fundamentals or {}).get("quarterly_rows") or [])[:2],
+        },
+        "filings_summary": {
+            "feed_status": (brief.filings_summary or {}).get("feed_status"),
+            "filings_count": (brief.filings_summary or {}).get("filings_count"),
+            "corporate_actions_count": (brief.filings_summary or {}).get("corporate_actions_count"),
+        },
+        "news_sentiment": {
+            "overall_score": sent.get("overall_score"),
+            "overall_label": sent.get("overall_label"),
+            "article_count": sent.get("article_count"),
+            "positive_count": sent.get("positive_count"),
+            "negative_count": sent.get("negative_count"),
+            "top_headlines": [
+                {
+                    "title": str(a.get("title", ""))[:120],
+                    "label": a.get("label"),
+                    "score": a.get("score"),
+                    "evidence_id": a.get("evidence_id"),
+                }
+                for a in (sent.get("articles") or [])[:5]
+            ],
+        },
+        "verified_claims": [
+            {
+                "claim_text": str(c.get("claim_text", ""))[:180],
+                "evidence_ids": (c.get("evidence_ids") or [])[:4],
+                "computed_value": c.get("computed_value"),
+            }
+            for c in (brief.verified_claims or [])[:10]
+        ],
+        "evidence_records": [
+            {
+                "evidence_code": ev.get("evidence_code"),
+                "source_type": ev.get("source_type"),
+                "publisher": ev.get("publisher"),
+                "title": str(ev.get("document_title", ""))[:110],
+                "excerpt": str(ev.get("exact_excerpt", ""))[:220],
+            }
+            for ev in (brief.evidence_records or [])[:12]
+        ],
+    }
+    return json.dumps(compact, default=str, separators=(",", ":"))
+
+
 class MultiAgentResearcher:
     """Executes Bull, Bear, Quant, and Judge agents using LLM adapter + deterministic evidence fallback."""
 
     def __init__(self, llm: ProviderIndependentLLMAdapter | None = None) -> None:
         self.llm = llm or ProviderIndependentLLMAdapter()
 
-    async def run_bull(self, brief: EvidenceBrief) -> AgentReport:
+    async def _execute_analyst(
+        self,
+        *,
+        agent_key: str,
+        system_prompt: str,
+        brief: EvidenceBrief,
+        deterministic_fn: Any,
+    ) -> AgentReport:
+        """Execute a single analyst via cloud LLM with compact payload and deterministic fallback."""
         t0 = time.perf_counter()
         llm_res = await self.llm.generate_structured(
-            system_prompt=BULL_SYSTEM_PROMPT,
-            user_payload=brief.model_dump_json(),
+            system_prompt=system_prompt,
+            user_payload=_build_compact_llm_brief(brief),
             schema=AgentReport,
         )
         if llm_res is not None:
-            llm_res.agent = "bull_researcher"
+            llm_res.agent = agent_key  # type: ignore[assignment]
             if not llm_res.model_info or llm_res.model_info == "deterministic_evidence_v1":
                 llm_res.model_info = self.llm.model_label()
             llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res
 
-        report = self._deterministic_bull(brief)
+        report = deterministic_fn(brief)
         if self.llm.last_error:
             report.execution_mode = "fallback_after_llm_error"
             report.error_detail = self.llm.last_error
@@ -85,54 +155,33 @@ class MultiAgentResearcher:
             report.execution_mode = "deterministic_no_credentials"
         report.execution_ms = int((time.perf_counter() - t0) * 1000)
         return report
+
+    async def run_bull(self, brief: EvidenceBrief) -> AgentReport:
+        """Run the Bull / Growth analyst against the shared EvidenceBrief."""
+        return await self._execute_analyst(
+            agent_key="bull_researcher",
+            system_prompt=BULL_SYSTEM_PROMPT,
+            brief=brief,
+            deterministic_fn=self._deterministic_bull,
+        )
 
     async def run_bear(self, brief: EvidenceBrief) -> AgentReport:
-        t0 = time.perf_counter()
-        llm_res = await self.llm.generate_structured(
+        """Run the Bear / Risk analyst against the shared EvidenceBrief."""
+        return await self._execute_analyst(
+            agent_key="bear_researcher",
             system_prompt=BEAR_SYSTEM_PROMPT,
-            user_payload=brief.model_dump_json(),
-            schema=AgentReport,
+            brief=brief,
+            deterministic_fn=self._deterministic_bear,
         )
-        if llm_res is not None:
-            llm_res.agent = "bear_researcher"
-            if not llm_res.model_info or llm_res.model_info == "deterministic_evidence_v1":
-                llm_res.model_info = self.llm.model_label()
-            llm_res.execution_mode = "llm"
-            llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
-            return llm_res
-
-        report = self._deterministic_bear(brief)
-        if self.llm.last_error:
-            report.execution_mode = "fallback_after_llm_error"
-            report.error_detail = self.llm.last_error
-        else:
-            report.execution_mode = "deterministic_no_credentials"
-        report.execution_ms = int((time.perf_counter() - t0) * 1000)
-        return report
 
     async def run_quant(self, brief: EvidenceBrief) -> AgentReport:
-        t0 = time.perf_counter()
-        llm_res = await self.llm.generate_structured(
+        """Run the Quantitative analyst against the shared EvidenceBrief."""
+        return await self._execute_analyst(
+            agent_key="quant_researcher",
             system_prompt=QUANT_SYSTEM_PROMPT,
-            user_payload=brief.model_dump_json(),
-            schema=AgentReport,
+            brief=brief,
+            deterministic_fn=self._deterministic_quant,
         )
-        if llm_res is not None:
-            llm_res.agent = "quant_researcher"
-            if not llm_res.model_info or llm_res.model_info == "deterministic_evidence_v1":
-                llm_res.model_info = self.llm.model_label()
-            llm_res.execution_mode = "llm"
-            llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
-            return llm_res
-
-        report = self._deterministic_quant(brief)
-        if self.llm.last_error:
-            report.execution_mode = "fallback_after_llm_error"
-            report.error_detail = self.llm.last_error
-        else:
-            report.execution_mode = "deterministic_no_credentials"
-        report.execution_ms = int((time.perf_counter() - t0) * 1000)
-        return report
 
     async def run_judge(
         self,
@@ -141,18 +190,29 @@ class MultiAgentResearcher:
         bear: AgentReport,
         quant: AgentReport,
     ) -> JudgeDecision:
-        t0 = time.perf_counter()
-        payload = {
-            "brief": brief.model_dump(),
-            "bull": bull.model_dump(),
-            "bear": bear.model_dump(),
-            "quant": quant.model_dump(),
-        }
+        """Synthesize Bull, Bear, and Quant reports into a balanced Consensus Judge decision."""
         import json
+
+        t0 = time.perf_counter()
+        compact_report = lambda rep: {
+            "summary": rep.summary[:260],
+            "arguments": [
+                {"claim": a.claim[:160], "evidence_ids": a.evidence_ids[:4], "confidence": a.confidence}
+                for a in rep.arguments[:5]
+            ],
+            "risks_acknowledged": rep.risks_acknowledged[:3],
+        }
+        payload = {
+            "symbol": brief.symbol,
+            "valid_evidence_codes": [ev.get("evidence_code") for ev in (brief.evidence_records or [])[:15]],
+            "bull": compact_report(bull),
+            "bear": compact_report(bear),
+            "quant": compact_report(quant),
+        }
 
         llm_res = await self.llm.generate_structured(
             system_prompt=JUDGE_SYSTEM_PROMPT,
-            user_payload=json.dumps(payload, default=str),
+            user_payload=json.dumps(payload, default=str, separators=(",", ":")),
             schema=JudgeDecision,
         )
         if llm_res is not None:

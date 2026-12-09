@@ -150,3 +150,14 @@ test("serverless engines enforce guardrails, prompt injection detection, and for
   const fcInsufficient = computeWalkForwardForecast("TITAN", [], [], "NIFTY 50");
   assert.equal(fcInsufficient.direction, "ABSTAINED");
 });
+
+test("serverless /api/v1/forecasts/evaluate returns structured resolution summary", async () => {
+  resetRateLimiter();
+  const { req, res, read } = mockReqRes({ method: "POST", url: "/api/v1/forecasts/evaluate", body: {} });
+  await handler(req, res);
+  const out = read();
+  assert.equal(out.statusCode, 200);
+  assert.equal(typeof out.json.evaluated_count, "number");
+  assert.ok(Array.isArray(out.json.resolved_ids));
+});
+

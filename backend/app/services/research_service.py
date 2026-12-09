@@ -106,109 +106,60 @@ class ResearchService:
                 company.industry = fundamentals.industry
         return company
 
-    async def run_phase2_research(self, db: AsyncSession, symbol: str) -> dict[str, Any]:
-        sym = symbol.strip().upper()
-        market_svc = MarketService(provider=self.market_provider)
-
-        # Step 1: Run external provider calls in parallel with at most ONE coroutine using `db` at a time
-        detail_task = market_svc.get_company_detail(db, sym)
-        technicals_task = fetch_price_technicals(self.market_provider, sym)
-        fundamentals_task = self.filings_provider.fetch_fundamentals(sym)
-
-        detail, technicals, fundamentals = await asyncio.gather(
-            detail_task, technicals_task, fundamentals_task
+    async def _persist_evidence_doc(
+        self,
+        db: AsyncSession,
+        *,
+        company: Company,
+        run: ResearchRun,
+        sym: str,
+        evidence_by_code: dict[str, EvidenceRecordDTO],
+        next_ev_code: Any,
+        source_type: str,
+        publisher: str,
+        reliability_tier: str,
+        title: str,
+        document_url: str,
+        document_hash: str,
+        reporting_period: str | None,
+        published_at: datetime | None,
+        retrieved_at: datetime,
+        raw_text: str,
+        metadata_json: dict[str, Any],
+        chunks_spec: list[dict[str, Any]],
+    ) -> list[EvidenceRecordDTO]:
+        """Persist a Source, Document, and hashed EvidenceChunks, registering DTOs."""
+        domain = urlparse(document_url).netloc.lower() or "nseindia.in"
+        src = await self._get_or_create_source(
+            db, source_type=source_type, publisher=publisher, domain=domain, reliability_tier=reliability_tier
         )
-        history = await market_svc.get_history(db, sym, months=6)
-
-        company = await self._get_or_create_company(db, sym, fundamentals)
-        company_name = (
-            (detail["company"].get("name") if detail else None)
-            or fundamentals.company_name
-            or company.name
-            or sym
-        )
-
-        # Step 2: Discover news, NSE filings, and SEC EDGAR filings (for US-ADR Indian equities) in parallel
-        news_task = self.news_provider.discover_company_news(sym, company_name=company_name)
-        filings_task = self.filings_provider.fetch_nse_filings(sym, company_name=company_name, max_filings=3)
-        sec_task = self.filings_provider.fetch_sec_filings(sym, company_name=company_name, max_filings=2)
-        news_result, (filings, filings_status), (sec_filings, sec_status) = await asyncio.gather(
-            news_task, filings_task, sec_task
-        )
-        all_filings = [*filings, *sec_filings]
-        filings = all_filings
-        if sec_filings:
-            filings_status = f"{filings_status}; SEC_EDGAR:{sec_status}"
-
-        # Step 3: Create ResearchRun row
-        run = ResearchRun(
+        doc = Document(
             company_id=company.id,
+            source_id=src.id,
+            run_id=run.id,
             symbol=sym,
-            phase="phase_2",
-            status="running",
+            source_type=source_type,
+            publisher=publisher[:128],
+            title=title[:512],
+            document_url=document_url,
+            document_hash=document_hash,
+            reporting_period=reporting_period,
+            published_at=published_at,
+            retrieved_at=retrieved_at,
+            raw_text=raw_text[:20000],
+            metadata_json=metadata_json,
+            status="ingested",
         )
-        db.add(run)
+        db.add(doc)
         await db.flush()
 
-        evidence_by_code: dict[str, EvidenceRecordDTO] = {}
-        ev_counter = 1
-
-        def _next_ev_code() -> str:
-            nonlocal ev_counter
-            code = f"EV_{ev_counter:03d}"
-            ev_counter += 1
-            return code
-
-        async def _register_doc_and_chunks(
-            *,
-            source_type: str,
-            publisher: str,
-            reliability_tier: str,
-            title: str,
-            document_url: str,
-            document_hash: str,
-            reporting_period: str | None,
-            published_at: datetime | None,
-            retrieved_at: datetime,
-            raw_text: str,
-            metadata_json: dict[str, Any],
-            chunks_spec: list[dict[str, Any]],
-        ) -> list[EvidenceRecordDTO]:
-            domain = urlparse(document_url).netloc.lower() or "nseindia.in"
-            src = await self._get_or_create_source(
-                db,
-                source_type=source_type,
-                publisher=publisher,
-                domain=domain,
-                reliability_tier=reliability_tier,
-            )
-            doc = Document(
-                company_id=company.id,
-                source_id=src.id,
-                run_id=run.id,
-                symbol=sym,
-                source_type=source_type,
-                publisher=publisher[:128],
-                title=title[:512],
-                document_url=document_url,
-                document_hash=document_hash,
-                reporting_period=reporting_period,
-                published_at=published_at,
-                retrieved_at=retrieved_at,
-                raw_text=raw_text[:20000],
-                metadata_json=metadata_json,
-                status="ingested",
-            )
-            db.add(doc)
-            await db.flush()
-
-            created: list[EvidenceRecordDTO] = []
-            for idx, ch in enumerate(chunks_spec):
-                code = _next_ev_code()
-                excerpt = str(ch["exact_excerpt"])
-                sdata = ch.get("structured_data") or {}
-                emb = compute_text_embedding(excerpt)
-                chunk_row = EvidenceChunk(
+        created: list[EvidenceRecordDTO] = []
+        for idx, ch in enumerate(chunks_spec):
+            code = next_ev_code()
+            excerpt = str(ch["exact_excerpt"])
+            sdata = ch.get("structured_data") or {}
+            db.add(
+                EvidenceChunk(
                     document_id=doc.id,
                     run_id=run.id,
                     symbol=sym,
@@ -218,100 +169,130 @@ class ResearchService:
                     section=ch.get("section"),
                     exact_excerpt=excerpt,
                     structured_data=sdata,
-                    embedding_vector=emb,
+                    embedding_vector=compute_text_embedding(excerpt),
                     verification_status="verified_source",
                 )
-                db.add(chunk_row)
-
-                dto = EvidenceRecordDTO(
-                    evidence_code=code,
-                    document_id=str(doc.id),
-                    source_type=source_type,
-                    publisher=publisher,
-                    document_title=title,
-                    document_url=document_url,
-                    document_hash=document_hash,
-                    reporting_period=reporting_period,
-                    published_at=published_at.isoformat() if published_at else None,
-                    retrieved_at=retrieved_at.isoformat(),
-                    page_number=ch.get("page_number"),
-                    section=ch.get("section"),
-                    exact_excerpt=excerpt,
-                    structured_data=sdata,
-                )
-                evidence_by_code[code] = dto
-                created.append(dto)
-            return created
-
-        # Register Evidence A: Market Quote & Price Technicals (NSE MCP)
-        quote_data = detail["quote"] if detail else {}
-        quote_ev_code: str | None = None
-        if quote_data and quote_data.get("last_price") is not None:
-            q_hash = hashlib.sha256(json.dumps(quote_data, sort_keys=True, default=str).encode()).hexdigest()
-            q_excerpt = (
-                f"{sym} NSE Quote: Last Price ₹{quote_data['last_price']}, "
-                f"Prev Close ₹{quote_data.get('previous_close')}, "
-                f"Change {quote_data.get('percent_change')}%, "
-                f"52W High ₹{quote_data.get('week_52_high')}, 52W Low ₹{quote_data.get('week_52_low')}."
             )
-            tech_dict = technicals.model_dump(exclude={"raw_sources"})
+            dto = EvidenceRecordDTO(
+                evidence_code=code,
+                document_id=str(doc.id),
+                source_type=source_type,
+                publisher=publisher,
+                document_title=title,
+                document_url=document_url,
+                document_hash=document_hash,
+                reporting_period=reporting_period,
+                published_at=published_at.isoformat() if published_at else None,
+                retrieved_at=retrieved_at.isoformat(),
+                page_number=ch.get("page_number"),
+                section=ch.get("section"),
+                exact_excerpt=excerpt,
+                structured_data=sdata,
+            )
+            evidence_by_code[code] = dto
+            created.append(dto)
+        return created
+
+    async def _ingest_market_section(
+        self,
+        db: AsyncSession,
+        *,
+        company: Company,
+        run: ResearchRun,
+        sym: str,
+        quote_data: dict[str, Any],
+        technicals: PriceTechnicals,
+        history_to_date: Any,
+        evidence_by_code: dict[str, EvidenceRecordDTO],
+        next_ev_code: Any,
+    ) -> str | None:
+        """Persist NSE live/delayed quote & technical indicators as primary market evidence."""
+        if not quote_data or quote_data.get("last_price") is None:
+            return None
+        q_hash = hashlib.sha256(json.dumps(quote_data, sort_keys=True, default=str).encode()).hexdigest()
+        q_excerpt = (
+            f"{sym} NSE Quote: Last Price ₹{quote_data['last_price']}, "
+            f"Prev Close ₹{quote_data.get('previous_close')}, "
+            f"Change {quote_data.get('percent_change')}%, "
+            f"52W High ₹{quote_data.get('week_52_high')}, 52W Low ₹{quote_data.get('week_52_low')}."
+        )
+        tech_dict = technicals.model_dump(exclude={"raw_sources"})
+        q_chunks = [
+            {
+                "page_number": 1,
+                "section": "NSE Live/Delayed Market Quote & Technicals",
+                "exact_excerpt": q_excerpt,
+                "structured_data": {
+                    "last_price": quote_data["last_price"],
+                    "previous_close": quote_data.get("previous_close"),
+                    "percent_change": quote_data.get("percent_change"),
+                    "sma_20": technicals.sma_20,
+                    "sma_50": technicals.sma_50,
+                    "annualized_volatility_pct": technicals.annualized_volatility_pct,
+                    "stock_return_3m_pct": technicals.stock_return_3m_pct,
+                    "benchmark_return_3m_pct": technicals.benchmark_return_3m_pct,
+                },
+            }
+        ]
+        created = await self._persist_evidence_doc(
+            db,
+            company=company,
+            run=run,
+            sym=sym,
+            evidence_by_code=evidence_by_code,
+            next_ev_code=next_ev_code,
+            source_type="market_data",
+            publisher="NSE MCP",
+            reliability_tier="primary",
+            title=f"{sym} Market Quote & Technical Snapshot",
+            document_url="https://mcp.nseindia.in/cmmkt/mcp",
+            document_hash=q_hash,
+            reporting_period=str(history_to_date or ""),
+            published_at=datetime.fromisoformat(quote_data["event_timestamp"]) if quote_data.get("event_timestamp") else None,
+            retrieved_at=datetime.now(timezone.utc),
+            raw_text=json.dumps({"quote": quote_data, "technicals": tech_dict}, default=str),
+            metadata_json={"provider": "NSE_MCP", "data_status": quote_data.get("data_status")},
+            chunks_spec=q_chunks,
+        )
+        return created[0].evidence_code
+
+    async def _ingest_fundamental_section(
+        self,
+        db: AsyncSession,
+        *,
+        company: Company,
+        run: ResearchRun,
+        sym: str,
+        company_name: str,
+        fundamentals: FundamentalsPackage,
+        evidence_by_code: dict[str, EvidenceRecordDTO],
+        next_ev_code: Any,
+    ) -> tuple[dict[str, str], list[str]]:
+        """Persist quarterly and annual financial statements into evidence records."""
+        fund_ev_by_period: dict[str, str] = {}
+        if fundamentals.quarterly_rows:
             q_chunks = [
                 {
                     "page_number": 1,
-                    "section": "NSE Live/Delayed Market Quote & Technicals",
-                    "exact_excerpt": q_excerpt,
-                    "structured_data": {
-                        "last_price": quote_data["last_price"],
-                        "previous_close": quote_data.get("previous_close"),
-                        "percent_change": quote_data.get("percent_change"),
-                        "sma_20": technicals.sma_20,
-                        "sma_50": technicals.sma_50,
-                        "annualized_volatility_pct": technicals.annualized_volatility_pct,
-                        "stock_return_3m_pct": technicals.stock_return_3m_pct,
-                        "benchmark_return_3m_pct": technicals.benchmark_return_3m_pct,
-                    },
+                    "section": f"Quarterly Financials ({row.period_end})",
+                    "exact_excerpt": (
+                        f"Period {row.period_end} ({fundamentals.currency}): "
+                        f"Revenue={row.revenue}, OperatingIncome={row.operating_income}, "
+                        f"NetIncome={row.net_income}, DilutedEPS={row.diluted_eps}, "
+                        f"TotalDebt={row.total_debt}, Equity={row.stockholders_equity}, "
+                        f"OperatingCashFlow={row.operating_cash_flow}."
+                    ),
+                    "structured_data": row.model_dump(),
                 }
+                for row in fundamentals.quarterly_rows
             ]
-            created_q = await _register_doc_and_chunks(
-                source_type="market_data",
-                publisher="NSE MCP",
-                reliability_tier="primary",
-                title=f"{sym} Market Quote & Technical Snapshot",
-                document_url="https://mcp.nseindia.in/cmmkt/mcp",
-                document_hash=q_hash,
-                reporting_period=str(history.to_date or ""),
-                published_at=datetime.fromisoformat(quote_data["event_timestamp"])
-                if quote_data.get("event_timestamp")
-                else None,
-                retrieved_at=datetime.now(timezone.utc),
-                raw_text=json.dumps({"quote": quote_data, "technicals": tech_dict}, default=str),
-                metadata_json={"provider": "NSE_MCP", "data_status": quote_data.get("data_status")},
-                chunks_spec=q_chunks,
-            )
-            quote_ev_code = created_q[0].evidence_code
-
-        # Register Evidence B: Structured Quarterly & Annual Financial Statements (Yahoo Finance / NSE Filings)
-        fund_ev_by_period: dict[str, str] = {}
-        if fundamentals.quarterly_rows:
-            chunks_spec = []
-            for row in fundamentals.quarterly_rows:
-                row_dict = row.model_dump()
-                excerpt = (
-                    f"Period {row.period_end} ({fundamentals.currency}): "
-                    f"Revenue={row.revenue}, OperatingIncome={row.operating_income}, "
-                    f"NetIncome={row.net_income}, DilutedEPS={row.diluted_eps}, "
-                    f"TotalDebt={row.total_debt}, Equity={row.stockholders_equity}, "
-                    f"OperatingCashFlow={row.operating_cash_flow}."
-                )
-                chunks_spec.append(
-                    {
-                        "page_number": 1,
-                        "section": f"Quarterly Financials ({row.period_end})",
-                        "exact_excerpt": excerpt,
-                        "structured_data": row_dict,
-                    }
-                )
-            created_f = await _register_doc_and_chunks(
+            created_q = await self._persist_evidence_doc(
+                db,
+                company=company,
+                run=run,
+                sym=sym,
+                evidence_by_code=evidence_by_code,
+                next_ev_code=next_ev_code,
                 source_type="financial_statement",
                 publisher=fundamentals.publisher,
                 reliability_tier="verified_secondary",
@@ -323,9 +304,9 @@ class ResearchService:
                 retrieved_at=fundamentals.retrieved_at,
                 raw_text=fundamentals.model_dump_json(),
                 metadata_json={"yf_ticker": fundamentals.yf_ticker, "currency": fundamentals.currency},
-                chunks_spec=chunks_spec,
+                chunks_spec=q_chunks,
             )
-            for row, ev_dto in zip(fundamentals.quarterly_rows, created_f):
+            for row, ev_dto in zip(fundamentals.quarterly_rows, created_q):
                 fund_ev_by_period[row.period_end] = ev_dto.evidence_code
 
         annual_ev_codes: list[str] = []
@@ -343,15 +324,19 @@ class ResearchService:
                 }
                 for row in fundamentals.annual_rows
             ]
-            created_ann = await _register_doc_and_chunks(
+            created_a = await self._persist_evidence_doc(
+                db,
+                company=company,
+                run=run,
+                sym=sym,
+                evidence_by_code=evidence_by_code,
+                next_ev_code=next_ev_code,
                 source_type="financial_statement",
                 publisher=fundamentals.publisher,
                 reliability_tier="verified_secondary",
                 title=f"{company_name} ({sym}) Annual Financial Statements",
                 document_url=fundamentals.source_url,
-                document_hash=hashlib.sha256(
-                    f"annual|{fundamentals.document_hash}".encode("utf-8")
-                ).hexdigest(),
+                document_hash=hashlib.sha256(f"annual|{fundamentals.document_hash}".encode("utf-8")).hexdigest(),
                 reporting_period=fundamentals.annual_rows[0].period_end,
                 published_at=None,
                 retrieved_at=fundamentals.retrieved_at,
@@ -359,9 +344,23 @@ class ResearchService:
                 metadata_json={"statement_type": "annual", "currency": fundamentals.currency},
                 chunks_spec=a_chunks,
             )
-            annual_ev_codes = [ev.evidence_code for ev in created_ann]
+            annual_ev_codes = [ev.evidence_code for ev in created_a]
+        return fund_ev_by_period, annual_ev_codes
 
-        # Register Evidence C: Official NSE Corporate Filing PDFs + NSE MCP Corporate Actions
+    async def _ingest_filings_section(
+        self,
+        db: AsyncSession,
+        *,
+        company: Company,
+        run: ResearchRun,
+        sym: str,
+        company_name: str,
+        filings: list[Any],
+        corp_actions: list[dict[str, Any]],
+        evidence_by_code: dict[str, EvidenceRecordDTO],
+        next_ev_code: Any,
+    ) -> tuple[list[str], list[dict[str, str]]]:
+        """Persist parsed exchange/SEC filings and NSE corporate actions."""
         filing_ev_codes: list[str] = []
         filing_sentiment_inputs: list[dict[str, str]] = []
         for fdoc in filings:
@@ -376,7 +375,13 @@ class ResearchService:
             ]
             if not chunks_spec:
                 continue
-            created_fil = await _register_doc_and_chunks(
+            created = await self._persist_evidence_doc(
+                db,
+                company=company,
+                run=run,
+                sym=sym,
+                evidence_by_code=evidence_by_code,
+                next_ev_code=next_ev_code,
                 source_type=fdoc.source_type,
                 publisher=fdoc.publisher,
                 reliability_tier="primary",
@@ -390,18 +395,12 @@ class ResearchService:
                 metadata_json={"page_count": fdoc.page_count, "extraction_status": fdoc.extraction_status},
                 chunks_spec=chunks_spec,
             )
-            for ev in created_fil:
+            for ev in created:
                 filing_ev_codes.append(ev.evidence_code)
                 filing_sentiment_inputs.append(
-                    {
-                        "title": fdoc.title,
-                        "source_type": "exchange_filing",
-                        "text": ev.exact_excerpt,
-                        "evidence_id": ev.evidence_code,
-                    }
+                    {"title": fdoc.title, "source_type": "exchange_filing", "text": ev.exact_excerpt, "evidence_id": ev.evidence_code}
                 )
 
-        corp_actions = (detail or {}).get("corporate_actions") or []
         if corp_actions:
             ca_chunks = [
                 {
@@ -413,7 +412,13 @@ class ResearchService:
                 for ca in corp_actions[:8]
             ]
             ca_hash = hashlib.sha256(json.dumps(corp_actions[:8], sort_keys=True).encode()).hexdigest()
-            created_ca = await _register_doc_and_chunks(
+            created_ca = await self._persist_evidence_doc(
+                db,
+                company=company,
+                run=run,
+                sym=sym,
+                evidence_by_code=evidence_by_code,
+                next_ev_code=next_ev_code,
                 source_type="exchange_filing",
                 publisher="NSE Bhavcopy MCP (Corporate Actions)",
                 reliability_tier="primary",
@@ -430,19 +435,26 @@ class ResearchService:
             for ev in created_ca:
                 filing_ev_codes.append(ev.evidence_code)
                 filing_sentiment_inputs.append(
-                    {
-                        "title": ev.section or "Corporate Action",
-                        "source_type": "corporate_action",
-                        "text": ev.exact_excerpt,
-                        "evidence_id": ev.evidence_code,
-                    }
+                    {"title": ev.section or "Corporate Action", "source_type": "corporate_action", "text": ev.exact_excerpt, "evidence_id": ev.evidence_code}
                 )
+        return filing_ev_codes, filing_sentiment_inputs
 
-        # Register Evidence D: News Articles & Score Sentiment (strictly sanitized via SecurityGuard)
+    async def _ingest_news_section(
+        self,
+        db: AsyncSession,
+        *,
+        company: Company,
+        run: ResearchRun,
+        sym: str,
+        articles: list[Any],
+        evidence_by_code: dict[str, EvidenceRecordDTO],
+        next_ev_code: Any,
+    ) -> tuple[list[Any], dict[str, str], list[str]]:
+        """Sanitize, quarantine injections in, and persist news articles as evidence."""
         hash_to_ev_code: dict[str, str] = {}
         news_ev_codes: list[str] = []
         sanitized_articles = []
-        for art in news_result.articles[:15]:
+        for art in articles[:15]:
             title_scan = SecurityGuard.scan_and_sanitize(art.title)
             snippet_scan = SecurityGuard.scan_and_sanitize(art.snippet)
             if title_scan.injection_detected or snippet_scan.injection_detected:
@@ -459,14 +471,15 @@ class ResearchService:
                         },
                     )
                 )
-            safe_art = art.model_copy(
-                update={
-                    "title": title_scan.sanitized_text,
-                    "snippet": snippet_scan.sanitized_text,
-                }
-            )
+            safe_art = art.model_copy(update={"title": title_scan.sanitized_text, "snippet": snippet_scan.sanitized_text})
             sanitized_articles.append(safe_art)
-            created_n = await _register_doc_and_chunks(
+            created_n = await self._persist_evidence_doc(
+                db,
+                company=company,
+                run=run,
+                sym=sym,
+                evidence_by_code=evidence_by_code,
+                next_ev_code=next_ev_code,
                 source_type="news_article",
                 publisher=safe_art.publisher,
                 reliability_tier="discovery",
@@ -490,121 +503,93 @@ class ResearchService:
             ev_code = created_n[0].evidence_code
             hash_to_ev_code[safe_art.document_hash] = ev_code
             news_ev_codes.append(ev_code)
+        return sanitized_articles, hash_to_ev_code, news_ev_codes
+
+    async def run_phase2_research(self, db: AsyncSession, symbol: str) -> dict[str, Any]:
+        """Run end-to-end live data, filing, news, sentiment, and claim-validated research for an NSE symbol."""
+        sym = symbol.strip().upper()
+        market_svc = MarketService(provider=self.market_provider)
+        detail, technicals, fundamentals = await asyncio.gather(
+            market_svc.get_company_detail(db, sym),
+            fetch_price_technicals(self.market_provider, sym),
+            self.filings_provider.fetch_fundamentals(sym),
+        )
+        history = await market_svc.get_history(db, sym, months=6)
+        company = await self._get_or_create_company(db, sym, fundamentals)
+        company_name = (detail["company"].get("name") if detail else None) or fundamentals.company_name or company.name or sym
+
+        news_result, (filings, filings_status), (sec_filings, sec_status) = await asyncio.gather(
+            self.news_provider.discover_company_news(sym, company_name=company_name),
+            self.filings_provider.fetch_nse_filings(sym, company_name=company_name, max_filings=3),
+            self.filings_provider.fetch_sec_filings(sym, company_name=company_name, max_filings=2),
+        )
+        filings = [*filings, *sec_filings]
+        if sec_filings:
+            filings_status = f"{filings_status}; SEC_EDGAR:{sec_status}"
+
+        run = ResearchRun(company_id=company.id, symbol=sym, phase="phase_2", status="running")
+        db.add(run)
+        await db.flush()
+
+        evidence_by_code: dict[str, EvidenceRecordDTO] = {}
+        ev_counter = 1
+
+        def _next_ev_code() -> str:
+            nonlocal ev_counter
+            code = f"EV_{ev_counter:03d}"
+            ev_counter += 1
+            return code
+
+        quote_data = detail["quote"] if detail else {}
+        quote_ev_code = await self._ingest_market_section(
+            db, company=company, run=run, sym=sym, quote_data=quote_data, technicals=technicals, history_to_date=history.to_date, evidence_by_code=evidence_by_code, next_ev_code=_next_ev_code
+        )
+        fund_ev_by_period, annual_ev_codes = await self._ingest_fundamental_section(
+            db, company=company, run=run, sym=sym, company_name=company_name, fundamentals=fundamentals, evidence_by_code=evidence_by_code, next_ev_code=_next_ev_code
+        )
+        corp_actions = (detail or {}).get("corporate_actions") or []
+        filing_ev_codes, filing_sentiment_inputs = await self._ingest_filings_section(
+            db, company=company, run=run, sym=sym, company_name=company_name, filings=filings, corp_actions=corp_actions, evidence_by_code=evidence_by_code, next_ev_code=_next_ev_code
+        )
+        sanitized_articles, hash_to_ev_code, news_ev_codes = await self._ingest_news_section(
+            db, company=company, run=run, sym=sym, articles=news_result.articles, evidence_by_code=evidence_by_code, next_ev_code=_next_ev_code
+        )
 
         sentiment_summary: SentimentSummary = analyze_news_sentiment(sanitized_articles, hash_to_ev_code)
         filing_score, filing_sent_items = analyze_filing_sentiment(filing_sentiment_inputs)
-        multi_sentiment: MultiSourceSentimentSummary = combine_multi_source_sentiment(
-            sentiment_summary, filing_score, filing_sent_items
-        )
+        multi_sentiment: MultiSourceSentimentSummary = combine_multi_source_sentiment(sentiment_summary, filing_score, filing_sent_items)
 
-        # Update chunk structured_data with deterministic sentiment score so ClaimValidator can verify sentiment claims!
-        for art_sent in sentiment_summary.articles:
-            if art_sent.evidence_id and art_sent.evidence_id in evidence_by_code:
-                evidence_by_code[art_sent.evidence_id].structured_data["sentiment_score"] = art_sent.score
-                evidence_by_code[art_sent.evidence_id].structured_data["sentiment_label"] = art_sent.label
-        for f_sent in filing_sent_items:
-            if f_sent.evidence_id and f_sent.evidence_id in evidence_by_code:
-                evidence_by_code[f_sent.evidence_id].structured_data["sentiment_score"] = f_sent.score
-                evidence_by_code[f_sent.evidence_id].structured_data["sentiment_label"] = f_sent.label
+        for sent_item in [*sentiment_summary.articles, *filing_sent_items]:
+            if sent_item.evidence_id and sent_item.evidence_id in evidence_by_code:
+                evidence_by_code[sent_item.evidence_id].structured_data["sentiment_score"] = sent_item.score
+                evidence_by_code[sent_item.evidence_id].structured_data["sentiment_label"] = sent_item.label
 
-        # Step 4: Generate deterministic factual, derived, and sentiment claims
         candidates = self._build_claim_candidates(
-            sym=sym,
-            company_name=company_name,
-            quote_data=quote_data,
-            quote_ev_code=quote_ev_code,
-            technicals=technicals,
-            fundamentals=fundamentals,
-            fund_ev_by_period=fund_ev_by_period,
-            annual_ev_codes=annual_ev_codes,
-            filing_ev_codes=filing_ev_codes,
-            corp_actions_count=len(corp_actions),
-            pdf_filings_count=len(filings),
-            sentiment_summary=sentiment_summary,
-            multi_sentiment=multi_sentiment,
-            news_ev_codes=news_ev_codes,
+            sym=sym, company_name=company_name, quote_data=quote_data, quote_ev_code=quote_ev_code, technicals=technicals, fundamentals=fundamentals,
+            fund_ev_by_period=fund_ev_by_period, annual_ev_codes=annual_ev_codes, filing_ev_codes=filing_ev_codes, corp_actions_count=len(corp_actions),
+            pdf_filings_count=len(filings), sentiment_summary=sentiment_summary, multi_sentiment=multi_sentiment, news_ev_codes=news_ev_codes,
         )
-
-        # Step 5: Neat Validation across all claims
         validated_claims, validation_summary = ClaimValidator.validate_all(candidates, evidence_by_code)
-
         for vc in validated_claims:
-            db.add(
-                ResearchClaim(
-                    run_id=run.id,
-                    symbol=sym,
-                    claim_text=vc.claim_text,
-                    claim_type=vc.claim_type,
-                    evidence_ids=vc.evidence_ids,
-                    formula=vc.formula,
-                    inputs_json=vc.inputs_json,
-                    computed_value=vc.computed_value,
-                    units=vc.units,
-                    reporting_period=vc.reporting_period,
-                    verification_status=vc.verification_status,
-                    validation_notes=vc.validation_notes,
-                )
-            )
-
-        derived_list = [c.model_dump(mode="json") for c in validated_claims if c.claim_type == "derived"]
-
-        market_summary = {
-            "quote": quote_data,
-            "technicals": technicals.model_dump(mode="json", exclude={"raw_sources"}),
-            "history_summary": history.summary,
-            "history_days": history.trading_days,
-        }
-        fundamentals_summary = fundamentals.model_dump(mode="json")
-        filings_summary = {
-            "feed_status": filings_status,
-            "filings_count": len(filings),
-            "corporate_actions_count": len(corp_actions),
-            "corporate_actions": corp_actions[:8],
-            "filings": [
-                {
-                    "title": f.title,
-                    "document_url": f.document_url,
-                    "document_hash": f.document_hash,
-                    "published_at": f.published_at.isoformat() if f.published_at else None,
-                    "retrieved_at": f.retrieved_at.isoformat(),
-                    "page_count": f.page_count,
-                    "extraction_status": f.extraction_status,
-                    "chunk_count": len(f.chunks),
-                }
-                for f in filings
-            ],
-        }
-        news_sentiment_payload = {
-            "feed_status": news_result.feed_status,
-            "duplicates_removed": news_result.duplicates_removed,
-            "canonical_source_count": news_result.canonical_source_count,
-            "coordinated_burst_detected": news_result.coordinated_burst_detected,
-            "syndication_clusters": news_result.syndication_clusters[:8],
-            "sentiment": sentiment_summary.model_dump(mode="json"),
-            "multi_source_sentiment": multi_sentiment.model_dump(mode="json"),
-        }
+            db.add(ResearchClaim(run_id=run.id, symbol=sym, claim_text=vc.claim_text, claim_type=vc.claim_type, evidence_ids=vc.evidence_ids, formula=vc.formula, inputs_json=vc.inputs_json, computed_value=vc.computed_value, units=vc.units, reporting_period=vc.reporting_period, verification_status=vc.verification_status, validation_notes=vc.validation_notes))
 
         run.status = "completed"
-        run.market_summary_json = market_summary
-        run.fundamentals_json = fundamentals_summary
-        run.filings_summary_json = filings_summary
-        run.news_sentiment_json = news_sentiment_payload
-        run.derived_metrics_json = derived_list
+        run.market_summary_json = {"quote": quote_data, "technicals": technicals.model_dump(mode="json", exclude={"raw_sources"}), "history_summary": history.summary, "history_days": history.trading_days}
+        run.fundamentals_json = fundamentals.model_dump(mode="json")
+        run.filings_summary_json = {
+            "feed_status": filings_status, "filings_count": len(filings), "corporate_actions_count": len(corp_actions), "corporate_actions": corp_actions[:8],
+            "filings": [{"title": f.title, "document_url": f.document_url, "document_hash": f.document_hash, "published_at": f.published_at.isoformat() if f.published_at else None, "retrieved_at": f.retrieved_at.isoformat(), "page_count": f.page_count, "extraction_status": f.extraction_status, "chunk_count": len(f.chunks)} for f in filings],
+        }
+        run.news_sentiment_json = {
+            "feed_status": news_result.feed_status, "duplicates_removed": news_result.duplicates_removed, "canonical_source_count": news_result.canonical_source_count,
+            "coordinated_burst_detected": news_result.coordinated_burst_detected, "syndication_clusters": news_result.syndication_clusters[:8],
+            "sentiment": sentiment_summary.model_dump(mode="json"), "multi_source_sentiment": multi_sentiment.model_dump(mode="json"),
+        }
+        run.derived_metrics_json = [c.model_dump(mode="json") for c in validated_claims if c.claim_type == "derived"]
         run.validation_summary_json = validation_summary.model_dump(mode="json")
         run.completed_at = datetime.now(timezone.utc)
-
-        db.add(
-            AuditLog(
-                event_type="phase2_research_completed",
-                severity="info",
-                actor="research_service",
-                symbol=sym,
-                message=f"Phase 2 research completed for {sym}: {validation_summary.verified_count}/{validation_summary.total_claims} claims verified.",
-                details={"run_id": str(run.id), "evidence_count": len(evidence_by_code)},
-            )
-        )
+        db.add(AuditLog(event_type="phase2_research_completed", severity="info", actor="research_service", symbol=sym, message=f"Phase 2 research completed for {sym}: {validation_summary.verified_count}/{validation_summary.total_claims} claims verified.", details={"run_id": str(run.id), "evidence_count": len(evidence_by_code)}))
         await db.commit()
-
         return await self.get_research_run(db, run.id)
 
     def _build_claim_candidates(

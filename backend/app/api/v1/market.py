@@ -21,7 +21,9 @@ async def get_market_quote(
 ) -> MarketQuote:
     quote = await service.get_quote(db, symbol)
     if quote.data_status == "unavailable":
-        raise HTTPException(status_code=503, detail=quote.error_message or f"Quote unavailable for {symbol.upper()}")
+        err_msg = quote.error_message or f"Quote unavailable for {symbol.upper()}"
+        status_code = 404 if "no quote returned for symbol" in err_msg.lower() else 503
+        raise HTTPException(status_code=status_code, detail=err_msg)
     return quote
 
 

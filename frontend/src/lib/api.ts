@@ -133,6 +133,10 @@ export function getForecastPerformance(): Promise<ForecastPerformanceSummary> {
   return fetchJson<ForecastPerformanceSummary>("/api/v1/forecasts/performance");
 }
 
+export function evaluateForecasts(): Promise<{ evaluated_count: number; resolved_ids: string[] }> {
+  return postJson<{ evaluated_count: number; resolved_ids: string[] }>("/api/v1/forecasts/evaluate");
+}
+
 export function getPortfolio(): Promise<PortfolioSummary> {
   return fetchJson<PortfolioSummary>("/api/v1/portfolio");
 }

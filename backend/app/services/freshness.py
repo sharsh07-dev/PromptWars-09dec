@@ -1,4 +1,5 @@
 from datetime import datetime, time, timezone
+from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
 from app.providers.base import DataStatus, HistoricalCandle
@@ -6,6 +7,31 @@ from app.providers.base import DataStatus, HistoricalCandle
 IST = ZoneInfo("Asia/Kolkata")
 NSE_OPEN = time(9, 15)
 NSE_CLOSE = time(15, 30)
+
+
+def parse_rss_datetime(raw: str | None, *, default_ist: bool = False) -> datetime | None:
+    """Parse RFC-2822, GDELT, or NSE RSS timestamps into timezone-aware UTC datetimes."""
+    if not raw:
+        return None
+    text = raw.strip()
+    try:
+        dt = parsedate_to_datetime(text)
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        pass
+    tz = IST if default_ist else timezone.utc
+    for fmt in (
+        "%Y%m%dT%H%M%SZ",
+        "%Y-%m-%dT%H:%M:%SZ",
+        "%d-%b-%Y %H:%M:%S",
+        "%d-%b-%Y %H:%M",
+        "%Y-%m-%d %H:%M:%S",
+    ):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=tz).astimezone(timezone.utc)
+        except ValueError:
+            continue
+    return None
 
 
 def parse_nse_timestamp(raw: str | None) -> datetime | None:
