@@ -229,7 +229,7 @@ class NewsProvider:
                     publisher="Yahoo Finance",
                     domain=domain,
                     source_feed="YAHOO_FINANCE_RSS",
-                    published_at=_parse_pub_date(item.findtext("pubDate")),
+                    published_at=parse_rss_datetime(item.findtext("pubDate")),
                     retrieved_at=retrieved_at,
                     snippet=desc[:600],
                     document_hash=digest,

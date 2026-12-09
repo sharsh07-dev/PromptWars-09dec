@@ -43,6 +43,10 @@ class NSEMarketDataProvider(MarketDataProvider):
         self.settings = settings or get_settings()
         self._ttl_cache = TTLCache(max_entries=256, default_stale_sec=600.0)
 
+    def clear_cache(self) -> None:
+        """Clear cached index history and company metadata entries."""
+        self._ttl_cache.clear()
+
     def _cache_get(self, key: str, ttl_sec: float) -> Any | None:
         return self._ttl_cache.get(key, ttl_sec)
 

@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AuditLog, Company, HistoricalPrice, MarketObservation
@@ -172,19 +173,35 @@ class MarketService:
             }
             for c in series.candles
         ]
-        stmt = pg_insert(HistoricalPrice).values(rows)
-        stmt = stmt.on_conflict_do_update(
-            constraint="uq_hist_symbol_date_provider",
-            set_={
-                "open_price": stmt.excluded.open_price,
-                "high_price": stmt.excluded.high_price,
-                "low_price": stmt.excluded.low_price,
-                "close_price": stmt.excluded.close_price,
-                "prev_close": stmt.excluded.prev_close,
-                "volume": stmt.excluded.volume,
-                "fetched_at": stmt.excluded.fetched_at,
-            },
-        )
+        dialect_name = db.bind.dialect.name if db.bind else "postgresql"
+        if dialect_name == "sqlite":
+            sq_stmt = sqlite_insert(HistoricalPrice).values(rows)
+            stmt = sq_stmt.on_conflict_do_update(
+                index_elements=["symbol", "exchange", "trade_date", "provider"],
+                set_={
+                    "open_price": sq_stmt.excluded.open_price,
+                    "high_price": sq_stmt.excluded.high_price,
+                    "low_price": sq_stmt.excluded.low_price,
+                    "close_price": sq_stmt.excluded.close_price,
+                    "prev_close": sq_stmt.excluded.prev_close,
+                    "volume": sq_stmt.excluded.volume,
+                    "fetched_at": sq_stmt.excluded.fetched_at,
+                },
+            )
+        else:
+            pg_stmt = pg_insert(HistoricalPrice).values(rows)
+            stmt = pg_stmt.on_conflict_do_update(
+                constraint="uq_hist_symbol_date_provider",
+                set_={
+                    "open_price": pg_stmt.excluded.open_price,
+                    "high_price": pg_stmt.excluded.high_price,
+                    "low_price": pg_stmt.excluded.low_price,
+                    "close_price": pg_stmt.excluded.close_price,
+                    "prev_close": pg_stmt.excluded.prev_close,
+                    "volume": pg_stmt.excluded.volume,
+                    "fetched_at": pg_stmt.excluded.fetched_at,
+                },
+            )
         await db.execute(stmt)
         await db.commit()
         return series

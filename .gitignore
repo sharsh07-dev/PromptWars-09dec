@@ -5,6 +5,8 @@ __pycache__/
 *.egg-info/
 *.tsbuildinfo
 .pytest_cache/
+.coverage
+coverage.xml
 node_modules/
 frontend/dist/
 .env
