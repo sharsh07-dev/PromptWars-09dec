@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 class NewsArticleRecord(BaseModel):
+    """Normalized news article record with publisher domain and SHA-256 identity."""
+
     title: str
     url: str
     publisher: str
@@ -30,6 +32,8 @@ class NewsArticleRecord(BaseModel):
 
 
 class NewsDiscoveryResult(BaseModel):
+    """Deduplicated news coverage paired with syndication clustering telemetry."""
+
     symbol: str
     query_terms: list[str]
     articles: list[NewsArticleRecord] = Field(default_factory=list)
@@ -269,6 +273,7 @@ class NewsProvider:
         return articles, "available"
 
     async def discover_company_news(self, symbol: str, company_name: str | None = None) -> NewsDiscoveryResult:
+        """Fetch, deduplicate, and cluster company news across GDELT, Google RSS, Yahoo, and yfinance."""
         sym = symbol.strip().upper()
         search_term = (company_name or sym).replace("Limited", "").replace("Ltd.", "").strip() or sym
         retrieved_at = datetime.now(timezone.utc)

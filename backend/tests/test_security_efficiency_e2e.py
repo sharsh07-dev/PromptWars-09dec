@@ -455,5 +455,30 @@ async def test_ssrf_redirect_bypass_and_non_pdf_upload_rejected():
         reset_rate_limiter()
 
 
+def test_ttl_cache_expiry_and_bounded_eviction():
+    from app.services.ttl_cache import TTLCache
+
+    clock = {"now": 1000.0}
+    cache = TTLCache(max_entries=2, default_stale_sec=15.0, clock=lambda: clock["now"])
+
+    cache.set("k1", "v1")
+    cache.set("k2", "v2")
+    assert cache.get("k1", ttl_sec=10.0) == "v1"
+    assert cache.get("k2", ttl_sec=20.0) == "v2"
+
+    # Trigger capacity pruning on k3 -> oldest active key (k1) evicted cleanly
+    cache.set("k3", "v3")
+    assert cache.get("k1", ttl_sec=60.0) is None
+    assert cache.get("k2", ttl_sec=60.0) == "v2"
+    assert cache.get("k3", ttl_sec=60.0) == "v3"
+
+    # Advance simulated time past k2 TTL=20s but within k3 TTL=30s
+    clock["now"] = 1025.0
+    assert cache.get("k2", ttl_sec=20.0) is None
+    assert cache.get("k3", ttl_sec=30.0) == "v3"
+    cache.clear()
+    assert cache.get("k3", ttl_sec=30.0) is None
+
+
 
 

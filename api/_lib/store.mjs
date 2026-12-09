@@ -53,7 +53,9 @@ export function loadStore() {
       memoryStore = JSON.parse(fs.readFileSync(STORE_FILE, "utf8"));
       return memoryStore;
     }
-  } catch {}
+  } catch (err) {
+    console.warn("SignalDesk store load failed; resetting store:", err?.message || err);
+  }
   memoryStore = defaultStore();
   return memoryStore;
 }
@@ -62,7 +64,9 @@ export function saveStore(store) {
   memoryStore = store;
   try {
     fs.writeFileSync(STORE_FILE, JSON.stringify(store), "utf8");
-  } catch {}
+  } catch (err) {
+    console.warn("SignalDesk store persistence skipped:", err?.message || err);
+  }
 }
 
 export async function readJsonBody(req) {

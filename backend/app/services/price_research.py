@@ -7,6 +7,8 @@ from app.providers.nse_mcp import NSEMarketDataProvider
 
 
 class PriceTechnicals(BaseModel):
+    """Moving averages, realized volatility, volume, and benchmark relative strength."""
+
     symbol: str
     sma_20: float | None = None
     sma_50: float | None = None

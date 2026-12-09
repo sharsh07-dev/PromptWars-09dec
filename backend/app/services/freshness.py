@@ -72,6 +72,7 @@ def parse_nse_timestamp(raw: str | None) -> datetime | None:
 
 
 def is_nse_market_open(now_utc: datetime | None = None) -> bool:
+    """Return True when `now_utc` falls inside NSE cash market IST trading hours."""
     current_ist = (now_utc or datetime.now(timezone.utc)).astimezone(IST)
     if current_ist.weekday() >= 5:
         return False

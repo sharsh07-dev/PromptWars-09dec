@@ -4,11 +4,15 @@ from pydantic import BaseModel, Field
 
 
 class GlossaryTerm(BaseModel):
+    """Plain-language financial term definition for first-time investors."""
+
     term: str
     plain_meaning: str
 
 
 class LocalizedSummary(BaseModel):
+    """Translated plain-language research overview (Hindi or Marathi)."""
+
     language: str
     headline: str
     what_happened: list[str] = Field(default_factory=list)
@@ -19,6 +23,8 @@ class LocalizedSummary(BaseModel):
 
 
 class BeginnerExplanation(BaseModel):
+    """Accessible multi-section research explanation separating verified facts from assumptions."""
+
     headline: str
     what_happened: list[str] = Field(default_factory=list)
     why_it_matters: list[str] = Field(default_factory=list)
@@ -166,40 +172,19 @@ def _build_marathi_translation(
     )
 
 
-def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
-    """Translate technical research metrics into clear multilingual beginner language with facts vs. assumptions split."""
-    sym = str(run_data.get("symbol") or "")
-    fundamentals = run_data.get("fundamentals") or {}
-    company_name = fundamentals.get("company_name") or sym
-    currency = fundamentals.get("currency") or "INR"
-    market = run_data.get("market_summary") or {}
-    quote = market.get("quote") or {}
-    tech = market.get("technicals") or {}
-    news_sent = run_data.get("news_sentiment") or {}
-    sentiment = news_sent.get("sentiment") or {}
-    multi = news_sent.get("multi_source_sentiment") or {}
-    claims = run_data.get("claims") or []
-    judge_wrap = run_data.get("judge_decision") or {}
-    judge = judge_wrap.get("judge") if isinstance(judge_wrap, dict) else None
-
-    what_happened: list[str] = []
-    why_it_matters: list[str] = []
-    risks: list[str] = []
-    uncertainties: list[str] = []
-    verified_facts: list[str] = []
-    assumptions_and_opinions: list[str] = []
-
-    last_px = quote.get("last_price")
-    pct_chg = quote.get("percent_change")
-    if last_px is not None:
-        move_word = "rose" if (pct_chg or 0) >= 0 else "fell"
-        line = f"{company_name} ({sym}) last traded at ₹{float(last_px):,.2f} on NSE ({move_word} {abs(float(pct_chg or 0)):.2f}% from the prior close)."
-        what_happened.append(line)
-        verified_facts.append(f"Verified Market Quote ({quote.get('provider', 'NSE_MCP')}): ₹{float(last_px):,.2f}.")
-
+def _extract_claim_insights(
+    claims: list[dict[str, Any]],
+    *,
+    company_name: str,
+    currency: str,
+    what_happened: list[str],
+    why_it_matters: list[str],
+    risks: list[str],
+    verified_facts: list[str],
+) -> tuple[float | None, float | None]:
+    """Extract beginner-readable revenue, profitability, and leverage insights from verified claims."""
     rev_pct: float | None = None
     op_margin: float | None = None
-
     for c in claims:
         txt = str(c.get("claim_text") or "")
         val = c.get("computed_value")
@@ -230,7 +215,22 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
                 risks.append(
                     f"Debt stands at {val:.2f}x shareholders' equity, meaning interest costs could matter if profits dip."
                 )
+    return rev_pct, op_margin
 
+
+def _extract_market_and_sentiment_insights(
+    *,
+    tech: dict[str, Any],
+    sentiment: dict[str, Any],
+    multi: dict[str, Any],
+    judge: dict[str, Any] | None,
+    what_happened: list[str],
+    why_it_matters: list[str],
+    risks: list[str],
+    uncertainties: list[str],
+    assumptions_and_opinions: list[str],
+) -> tuple[float | None, float | None, int, str]:
+    """Populate technical, sentiment, volatility, and judge uncertainty bullets."""
     rel_3m = tech.get("relative_strength_3m_pct")
     if rel_3m is not None:
         if rel_3m >= 0:
@@ -261,12 +261,8 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
         risks.append(
             f"The stock's price swings at an annualized pace of {ann_vol:.2f}%, meaning sharp short-term ups and downs are possible."
         )
-
     if sentiment.get("negative_count", 0) > 0:
-        risks.append(
-            f"{sentiment['negative_count']} recent news item(s) highlighted potential headwinds or risks."
-        )
-
+        risks.append(f"{sentiment['negative_count']} recent news item(s) highlighted potential headwinds or risks.")
     if not risks:
         risks.append("Unexpected sector slowdowns, earnings misses, or broad market sell-offs can still pull the share price down.")
 
@@ -278,45 +274,83 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
         uncertainties.append(
             "Past price trends and financial results do not guarantee how the stock will perform over the next 20 trading sessions."
         )
-
     assumptions_and_opinions.append(
         "Model Assumption: Forecasts assume historical split/bonus-adjusted OHLCV patterns carry partial signal, clamped between 5% and 95%."
     )
-
-    headline = (
-        f"Plain-English Summary for {company_name} ({sym}): "
-        + (what_happened[0] if what_happened else "Source-backed evidence has been collected and checked.")
+    return (
+        float(rel_3m) if rel_3m is not None else None,
+        float(ann_vol) if ann_vol is not None else None,
+        art_count,
+        sent_label,
     )
 
-    translations = {
-        "hi": _build_hindi_translation(
-            company_name=company_name,
-            sym=sym,
-            last_px=float(last_px) if last_px is not None else None,
-            pct_chg=float(pct_chg) if pct_chg is not None else None,
-            rev_pct=rev_pct,
-            op_margin=op_margin,
-            rel_3m=float(rel_3m) if rel_3m is not None else None,
-            ann_vol=float(ann_vol) if ann_vol is not None else None,
-            article_count=art_count,
-            sent_label=sent_label,
-        ),
-        "mr": _build_marathi_translation(
-            company_name=company_name,
-            sym=sym,
-            last_px=float(last_px) if last_px is not None else None,
-            pct_chg=float(pct_chg) if pct_chg is not None else None,
-            rev_pct=rev_pct,
-            op_margin=op_margin,
-            rel_3m=float(rel_3m) if rel_3m is not None else None,
-            ann_vol=float(ann_vol) if ann_vol is not None else None,
-            article_count=art_count,
-            sent_label=sent_label,
-        ),
-    }
 
+def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
+    """Translate technical research metrics into clear multilingual beginner language with facts vs. assumptions split."""
+    sym = str(run_data.get("symbol") or "")
+    fundamentals = run_data.get("fundamentals") or {}
+    company_name = fundamentals.get("company_name") or sym
+    currency = fundamentals.get("currency") or "INR"
+    market = run_data.get("market_summary") or {}
+    quote = market.get("quote") or {}
+    news_sent = run_data.get("news_sentiment") or {}
+    judge_wrap = run_data.get("judge_decision") or {}
+    judge = judge_wrap.get("judge") if isinstance(judge_wrap, dict) else None
+
+    what_happened: list[str] = []
+    why_it_matters: list[str] = []
+    risks: list[str] = []
+    uncertainties: list[str] = []
+    verified_facts: list[str] = []
+    assumptions_and_opinions: list[str] = []
+
+    last_px = quote.get("last_price")
+    pct_chg = quote.get("percent_change")
+    if last_px is not None:
+        move_word = "rose" if (pct_chg or 0) >= 0 else "fell"
+        what_happened.append(
+            f"{company_name} ({sym}) last traded at ₹{float(last_px):,.2f} on NSE ({move_word} {abs(float(pct_chg or 0)):.2f}% from the prior close)."
+        )
+        verified_facts.append(f"Verified Market Quote ({quote.get('provider', 'NSE_MCP')}): ₹{float(last_px):,.2f}.")
+
+    rev_pct, op_margin = _extract_claim_insights(
+        run_data.get("claims") or [],
+        company_name=company_name,
+        currency=currency,
+        what_happened=what_happened,
+        why_it_matters=why_it_matters,
+        risks=risks,
+        verified_facts=verified_facts,
+    )
+    rel_3m_f, ann_vol_f, art_count, sent_label = _extract_market_and_sentiment_insights(
+        tech=market.get("technicals") or {},
+        sentiment=news_sent.get("sentiment") or {},
+        multi=news_sent.get("multi_source_sentiment") or {},
+        judge=judge,
+        what_happened=what_happened,
+        why_it_matters=why_it_matters,
+        risks=risks,
+        uncertainties=uncertainties,
+        assumptions_and_opinions=assumptions_and_opinions,
+    )
+
+    translation_kwargs = {
+        "company_name": company_name,
+        "sym": sym,
+        "last_px": float(last_px) if last_px is not None else None,
+        "pct_chg": float(pct_chg) if pct_chg is not None else None,
+        "rev_pct": rev_pct,
+        "op_margin": op_margin,
+        "rel_3m": rel_3m_f,
+        "ann_vol": ann_vol_f,
+        "article_count": art_count,
+        "sent_label": sent_label,
+    }
     return BeginnerExplanation(
-        headline=headline,
+        headline=(
+            f"Plain-English Summary for {company_name} ({sym}): "
+            + (what_happened[0] if what_happened else "Source-backed evidence has been collected and checked.")
+        ),
         what_happened=what_happened,
         why_it_matters=why_it_matters or ["Core financial figures have been verified directly against source records."],
         what_the_risks_are=risks,
@@ -324,5 +358,8 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
         verified_facts=verified_facts[:6],
         assumptions_and_opinions=assumptions_and_opinions[:5],
         glossary=DEFAULT_GLOSSARY,
-        translations=translations,
+        translations={
+            "hi": _build_hindi_translation(**translation_kwargs),
+            "mr": _build_marathi_translation(**translation_kwargs),
+        },
     )

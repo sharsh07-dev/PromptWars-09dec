@@ -30,9 +30,10 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 class Base(DeclarativeBase):
-    pass
+    """Shared SQLAlchemy declarative base for all SignalDesk ORM models."""
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    """Yield an async database session scoped to the incoming request."""
     async with AsyncSessionLocal() as session:
         yield session

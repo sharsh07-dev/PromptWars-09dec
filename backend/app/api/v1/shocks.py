@@ -12,6 +12,8 @@ router = APIRouter(prefix="/shocks", tags=["market-shocks"])
 
 
 class RunShockRequest(BaseModel):
+    """Market Shock Arena test scenario submission."""
+
     symbol: str = Field(..., min_length=1, max_length=32)
     shock_type: ShockType
     title: str = Field(..., min_length=3, max_length=300)
@@ -20,6 +22,7 @@ class RunShockRequest(BaseModel):
 
 
 def get_shock_service() -> MarketShockService:
+    """Provide a `MarketShockService` instance for dependency injection."""
     return MarketShockService()
 
 
@@ -29,6 +32,7 @@ async def run_market_shock(
     db: AsyncSession = Depends(get_db),
     service: MarketShockService = Depends(get_shock_service),
 ) -> dict:
+    """Run primary verification, injection sanitization, and agent reassessment for a shock."""
     return await service.run_shock(
         db,
         symbol=payload.symbol,
@@ -49,6 +53,7 @@ async def upload_shock_pdf(
     db: AsyncSession = Depends(get_db),
     service: MarketShockService = Depends(get_shock_service),
 ) -> dict:
+    """Stream-validate an uploaded PDF (<=8 MB) and run Market Shock evaluation."""
     max_bytes = 8 * 1024 * 1024
     chunks: list[bytes] = []
     total = 0
@@ -78,6 +83,7 @@ async def list_market_shocks(
     db: AsyncSession = Depends(get_db),
     service: MarketShockService = Depends(get_shock_service),
 ) -> list[dict]:
+    """List recent persisted Market Shock scenarios and verdicts."""
     return await service.list_shocks(db)
 
 
@@ -86,6 +92,7 @@ async def list_recent_audit_logs(
     db: AsyncSession = Depends(get_db),
     service: MarketShockService = Depends(get_shock_service),
 ) -> list[dict]:
+    """Return recent security, guardrail, forecast, and shock audit logs."""
     return await service.list_audit_logs(db)
 
 
@@ -95,6 +102,7 @@ async def get_market_shock(
     db: AsyncSession = Depends(get_db),
     service: MarketShockService = Depends(get_shock_service),
 ) -> dict:
+    """Fetch full audit details for a single evaluated Market Shock run."""
     res = await service.get_shock(db, shock_id)
     if res is None:
         raise HTTPException(status_code=404, detail=f"Shock '{shock_id}' not found.")
@@ -107,6 +115,7 @@ async def get_market_shock_audit(
     db: AsyncSession = Depends(get_db),
     service: MarketShockService = Depends(get_shock_service),
 ) -> dict:
+    """Return the immutable security and corroboration audit report for a shock."""
     res = await service.get_shock(db, shock_id)
     if res is None:
         raise HTTPException(status_code=404, detail=f"Shock '{shock_id}' not found.")

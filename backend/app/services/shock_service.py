@@ -37,95 +37,42 @@ class MarketShockService:
         news_provider: NewsProvider | None = None,
         researcher: MultiAgentResearcher | None = None,
     ) -> None:
+        """Initialize market shock verification dependencies."""
         self.settings = settings or get_settings()
         self.market_provider = market_provider or NSEMarketDataProvider(self.settings)
         self.filings_provider = filings_provider or FilingsProvider(self.settings)
         self.news_provider = news_provider or NewsProvider(self.settings)
         self.researcher = researcher or MultiAgentResearcher()
 
-    async def run_shock(
+    @staticmethod
+    def _extract_shock_text(input_text: str, pdf_bytes: bytes | None) -> str:
+        """Extract text from uploaded PDF bytes and combine it cleanly with text input."""
+        if not pdf_bytes:
+            return input_text
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        try:
+            pages = [doc[i].get_text("text") or "" for i in range(min(len(doc), 10))]
+        finally:
+            doc.close()
+        pdf_text = "\n".join(pages).strip()
+        return f"{input_text}\n{pdf_text}".strip() if input_text else pdf_text
+
+    async def _verify_external_url(self, source_url: str | None) -> tuple[Any, str | None, bool, str | None, str]:
+        """Validate source URL against SSRF guardrails and fetch primary content when safe."""
+        url_validation = SecurityGuard.validate_external_url(source_url) if source_url else None
+        safe_url = source_url if (url_validation and url_validation.allowed) else None
+        if safe_url:
+            verified, reason, text = await self.filings_provider.fetch_and_verify_primary_url(safe_url)
+            return url_validation, safe_url, verified, reason, text
+        reason = url_validation.reason if (source_url and url_validation) else None
+        return url_validation, None, False, reason, ""
+
+    async def _load_prior_context(
         self,
         db: AsyncSession,
-        *,
-        symbol: str,
-        shock_type: ShockType,
-        title: str,
-        input_text: str,
-        source_url: str | None = None,
-        pdf_bytes: bytes | None = None,
-    ) -> dict[str, Any]:
-        sym = symbol.strip().upper()
-        extracted_text = input_text
-        if pdf_bytes:
-            doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-            try:
-                pages = [doc[i].get_text("text") or "" for i in range(min(len(doc), 10))]
-            finally:
-                doc.close()
-            pdf_text = "\n".join(pages).strip()
-            extracted_text = f"{input_text}\n{pdf_text}".strip() if input_text else pdf_text
-
-        # Validate AND actually fetch primary URL if supplied (no unverified domain trust!)
-        url_validation = (
-            SecurityGuard.validate_external_url(source_url) if source_url else None
-        )
-        safe_url = source_url if (url_validation and url_validation.allowed) else None
-        source_url_verified = False
-        source_url_reason: str | None = None
-        source_url_text = ""
-        if safe_url:
-            source_url_verified, source_url_reason, source_url_text = (
-                await self.filings_provider.fetch_and_verify_primary_url(safe_url)
-            )
-        elif source_url and url_validation:
-            source_url_reason = url_validation.reason
-
-        # Gather live market, filing, regulatory, and news context concurrently
-        market_svc = MarketService(provider=self.market_provider)
-        detail = await market_svc.get_company_detail(db, sym)
-        comp_info = (detail or {}).get("company") or {}
-        quote = (detail or {}).get("quote") or {}
-        company_name = comp_info.get("name") or sym
-        sector = comp_info.get("sector") or "Unclassified"
-        live_price = quote.get("last_price") if quote.get("data_status") != "unavailable" else None
-
-        is_macro_or_reg = any(
-            k in f"{title} {extracted_text}".lower()
-            for k in ("rbi", "repo rate", "reserve bank", "mpc", "inflation", "sebi", "fraud", "investigation")
-        )
-
-        fetch_reg_fn = getattr(self.filings_provider, "fetch_regulatory_press_releases", None)
-        reg_coro = fetch_reg_fn() if (is_macro_or_reg and fetch_reg_fn) else asyncio.sleep(0, result=([], {}))
-        (filings, _), news_res, reg_tuple = await asyncio.gather(
-            self.filings_provider.fetch_nse_filings(sym, company_name=company_name, max_filings=3),
-            self.news_provider.discover_company_news(sym, company_name=company_name),
-            reg_coro,
-        )
-        reg_filings, reg_status = reg_tuple
-
-        macro_articles = []
-        if is_macro_or_reg and any(k in f"{title} {extracted_text}".lower() for k in ("rbi", "repo rate", "mpc", "inflation")):
-            macro_news = await self.news_provider.discover_company_news("RBI MPC repo rate", company_name="Reserve Bank of India")
-            macro_articles = macro_news.articles
-
-        combined_articles = [*news_res.articles, *macro_articles]
-        all_primary_filings = [*filings, *reg_filings]
-
-        ver: RumourVerificationResult = RumourVerifier.verify(
-            symbol=sym,
-            company_name=company_name,
-            shock_text=extracted_text,
-            source_url=source_url,
-            source_url_verified=source_url_verified,
-            source_url_text=source_url_text,
-            source_url_reason=source_url_reason,
-            filings=all_primary_filings,
-            news_articles=combined_articles,
-            allowed_filing_domains=self.settings.allowed_filing_domains,
-            quote_price=float(live_price) if live_price else None,
-        )
-
-        # Load prior ResearchRun (or create baseline Phase 2 run so we always evaluate against real company data)
+        sym: str,
+    ) -> tuple[ResearchRun, dict[str, Any], dict[str, Any] | None]:
+        """Load the latest baseline ResearchRun and prior Forecast for shock comparison."""
         research_svc = ResearchService(
             market_provider=self.market_provider,
             filings_provider=self.filings_provider,
@@ -141,26 +88,118 @@ class MarketShockService:
         if prev_run is None:
             baseline_dict = await research_svc.run_phase2_research(db, sym)
             prev_run_id = uuid.UUID(baseline_dict["run_id"])
-            prev_run_res = await db.execute(select(ResearchRun).where(ResearchRun.id == prev_run_id))
-            prev_run = prev_run_res.scalar_one()
+            prev_run = (await db.execute(select(ResearchRun).where(ResearchRun.id == prev_run_id))).scalar_one()
         else:
-            baseline_dict = await research_svc.get_research_run(db, prev_run.id)
+            baseline_dict = await research_svc.get_research_run(db, prev_run.id) or {}
 
-        prev_forecast_res = await db.execute(
-            select(Forecast).where(Forecast.symbol == sym).order_by(Forecast.created_at.desc()).limit(1)
-        )
-        prev_forecast = prev_forecast_res.scalar_one_or_none()
+        prev_fc = (
+            await db.execute(select(Forecast).where(Forecast.symbol == sym).order_by(Forecast.created_at.desc()).limit(1))
+        ).scalar_one_or_none()
         forecast_before = (
             {
-                "direction": prev_forecast.direction,
-                "probability_outperform": prev_forecast.probability_outperform,
-                "headline": prev_forecast.headline,
+                "direction": prev_fc.direction,
+                "probability_outperform": prev_fc.probability_outperform,
+                "headline": prev_fc.headline,
             }
-            if prev_forecast
+            if prev_fc
             else None
         )
+        return prev_run, baseline_dict, forecast_before
 
-        # Run real LangGraph Multi-Agent reassessment over sanitized prior brief + classified EV_SHOCK_001
+    async def _evaluate_portfolio_shock_impact(
+        self,
+        db: AsyncSession,
+        *,
+        sym: str,
+        sector: str,
+        ver: RumourVerificationResult,
+    ) -> dict[str, Any]:
+        """Compute current holdings exposure and -10% stress test sensitivity for the shock event."""
+        portfolio_svc = PortfolioService(market_provider=self.market_provider)
+        portfolio = await portfolio_svc.get_portfolio_summary(db)
+        stress_sim = await portfolio_svc.simulate_stress_test(db, market_drop_pct=10.0, sector_filter=sector)
+        held_pos = next((p for p in portfolio["positions"] if p["symbol"] == sym), None)
+        sector_exp = next((s for s in portfolio["sector_exposure"] if s["sector"].lower() == sector.lower()), None)
+        sector_pct = sector_exp["allocation_pct"] if sector_exp else 0.0
+
+        if ver.classification == "Suspicious / potentially manipulated":
+            recommended_action = "NO CHANGE — Untrusted / poisoned instructions quarantined before reaching LLM prompts."
+        elif ver.classification in {"Unverified", "Contradicted"}:
+            recommended_action = "NO TRADE ACTION — Unverified/contradicted rumour blocked from thesis & portfolio allocation."
+        else:
+            recommended_action = (
+                f"REASSESS EXPOSURE — {sector} weight {sector_pct}%/{portfolio['risk_rules']['max_sector_pct']}%; "
+                f"-10% stress drawdown={stress_sim['stressed_drawdown_pct']}%."
+            )
+
+        return {
+            "risk_limits_modified": False,
+            "active_risk_rules": portfolio["risk_rules"],
+            "held_position": held_pos,
+            "sector": sector,
+            "sector_exposure_pct": sector_pct,
+            "stress_test_minus_10pct": stress_sim,
+            "recommended_action": recommended_action,
+        }
+
+    async def run_shock(
+        self,
+        db: AsyncSession,
+        *,
+        symbol: str,
+        shock_type: ShockType,
+        title: str,
+        input_text: str,
+        source_url: str | None = None,
+        pdf_bytes: bytes | None = None,
+    ) -> dict[str, Any]:
+        """Verify an incoming shock/rumour/document, run sanitized LangGraph reassessment, and log audit telemetry."""
+        sym = symbol.strip().upper()
+        extracted_text = self._extract_shock_text(input_text, pdf_bytes)
+        url_validation, safe_url, source_url_verified, source_url_reason, source_url_text = (
+            await self._verify_external_url(source_url)
+        )
+
+        market_svc = MarketService(provider=self.market_provider)
+        detail = await market_svc.get_company_detail(db, sym)
+        comp_info = (detail or {}).get("company") or {}
+        quote = (detail or {}).get("quote") or {}
+        company_name = comp_info.get("name") or sym
+        sector = comp_info.get("sector") or "Unclassified"
+        live_price = quote.get("last_price") if quote.get("data_status") != "unavailable" else None
+
+        combined_lower = f"{title} {extracted_text}".lower()
+        is_macro_or_reg = any(
+            k in combined_lower for k in ("rbi", "repo rate", "reserve bank", "mpc", "inflation", "sebi", "fraud", "investigation")
+        )
+        fetch_reg_fn = getattr(self.filings_provider, "fetch_regulatory_press_releases", None)
+        reg_coro = fetch_reg_fn() if (is_macro_or_reg and fetch_reg_fn) else asyncio.sleep(0, result=([], {}))
+        (filings, _), news_res, (reg_filings, reg_status) = await asyncio.gather(
+            self.filings_provider.fetch_nse_filings(sym, company_name=company_name, max_filings=3),
+            self.news_provider.discover_company_news(sym, company_name=company_name),
+            reg_coro,
+        )
+
+        macro_articles = []
+        if any(k in combined_lower for k in ("rbi", "repo rate", "mpc", "inflation")):
+            macro_news = await self.news_provider.discover_company_news("RBI MPC repo rate", company_name="Reserve Bank of India")
+            macro_articles = macro_news.articles
+
+        ver = RumourVerifier.verify(
+            symbol=sym,
+            company_name=company_name,
+            shock_text=extracted_text,
+            source_url=source_url,
+            source_url_verified=source_url_verified,
+            source_url_text=source_url_text,
+            source_url_reason=source_url_reason,
+            filings=[*filings, *reg_filings],
+            news_articles=[*news_res.articles, *macro_articles],
+            allowed_filing_domains=self.settings.allowed_filing_domains,
+            quote_price=float(live_price) if live_price else None,
+        )
+
+        prev_run, baseline_dict, forecast_before = await self._load_prior_context(db, sym)
         debate_result, updated_run_id, forecast_after = await self._reassess_with_real_agents(
             db=db,
             sym=sym,
@@ -169,21 +208,13 @@ class MarketShockService:
             source_url=safe_url,
             ver=ver,
             prev_run=prev_run,
-            baseline_dict=baseline_dict or {},
+            baseline_dict=baseline_dict,
         )
+        portfolio_impact = await self._evaluate_portfolio_shock_impact(db, sym=sym, sector=sector, ver=ver)
 
-        # Evaluate portfolio risk + simulated shock stress test (-10% shock sensitivity)
-        portfolio_svc = PortfolioService(market_provider=self.market_provider)
-        portfolio = await portfolio_svc.get_portfolio_summary(db)
-        stress_sim = await portfolio_svc.simulate_stress_test(db, market_drop_pct=10.0, sector_filter=sector)
-        held_pos = next((p for p in portfolio["positions"] if p["symbol"] == sym), None)
-        sector_exp = next(
-            (s for s in portfolio["sector_exposure"] if s["sector"].lower() == sector.lower()),
-            None,
-        )
-
+        verified_class = ver.classification in {"Verified", "Corroborated"}
         agent_response = {
-            "thesis_updated": ver.classification in {"Verified", "Corroborated"},
+            "thesis_updated": verified_class,
             "debate_executed": True,
             "previous_run_id": str(prev_run.id),
             "updated_run_id": updated_run_id,
@@ -192,7 +223,7 @@ class MarketShockService:
             "bear_reaction": debate_result.bear.summary,
             "quant_reaction": debate_result.quant.summary,
             "judge_decision": (
-                f"{'THESIS UPDATED' if ver.classification in {'Verified', 'Corroborated'} else 'UNVERIFIED/QUARANTINED ISOLATED'} "
+                f"{'THESIS UPDATED' if verified_class else 'UNVERIFIED/QUARANTINED ISOLATED'} "
                 f"({ver.classification} · Verdict={debate_result.judge.direction}): {debate_result.judge.final_thesis}"
             ),
             "disagreements_preserved": len(debate_result.judge.key_disagreements),
@@ -200,25 +231,6 @@ class MarketShockService:
             "forecast_before": forecast_before,
             "forecast_after": forecast_after,
         }
-
-        portfolio_impact = {
-            "risk_limits_modified": False,
-            "active_risk_rules": portfolio["risk_rules"],
-            "held_position": held_pos,
-            "sector": sector,
-            "sector_exposure_pct": sector_exp["allocation_pct"] if sector_exp else 0.0,
-            "stress_test_minus_10pct": stress_sim,
-            "recommended_action": (
-                "NO CHANGE — Untrusted / poisoned instructions quarantined before reaching LLM prompts."
-                if ver.classification == "Suspicious / potentially manipulated"
-                else (
-                    "NO TRADE ACTION — Unverified/contradicted rumour blocked from thesis & portfolio allocation."
-                    if ver.classification in {"Unverified", "Contradicted"}
-                    else f"REASSESS EXPOSURE — {sector} weight {sector_exp['allocation_pct'] if sector_exp else 0.0}%/{portfolio['risk_rules']['max_sector_pct']}%; -10% stress drawdown={stress_sim['stressed_drawdown_pct']}%."
-                )
-            ),
-        }
-
         audit_report = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "symbol": sym,
@@ -269,6 +281,102 @@ class MarketShockService:
         await db.commit()
         await db.refresh(shock_row)
         return self._serialize_shock(shock_row)
+
+    async def _persist_confirmed_shock_run(
+        self,
+        db: AsyncSession,
+        *,
+        sym: str,
+        title: str,
+        ver: RumourVerificationResult,
+        prev_run: ResearchRun,
+        result: MultiAgentDebateResult,
+        shock_ev_record: dict[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
+        """Persist updated ResearchRun, hashed shock Document/EvidenceChunk, and recalculated Forecast."""
+        upd_run = ResearchRun(
+            company_id=prev_run.company_id,
+            symbol=sym,
+            phase="phase_5_shock_update",
+            status="completed",
+            previous_run_id=prev_run.id,
+            shock_context_json={"title": title, "classification": ver.classification, "hash": ver.security_scan.document_hash},
+            market_summary_json=prev_run.market_summary_json,
+            fundamentals_json=prev_run.fundamentals_json,
+            filings_summary_json=prev_run.filings_summary_json,
+            news_sentiment_json=prev_run.news_sentiment_json,
+            derived_metrics_json=prev_run.derived_metrics_json,
+            validation_summary_json=prev_run.validation_summary_json,
+            judge_decision_json={
+                "judge": result.judge.model_dump(mode="json"),
+                "gate_summary": result.gate_summary.model_dump(mode="json"),
+            },
+            debate_status="completed",
+            completed_at=datetime.now(timezone.utc),
+        )
+        db.add(upd_run)
+        await db.flush()
+
+        src_res = await db.execute(
+            select(Source).where(Source.source_type == "regulatory_release", Source.publisher == "Shock Verifier")
+        )
+        src = src_res.scalar_one_or_none()
+        if src is None:
+            src = Source(
+                source_type="regulatory_release",
+                publisher="Shock Verifier",
+                domain="rbi.org.in",
+                reliability_tier="primary",
+            )
+            db.add(src)
+            await db.flush()
+
+        doc_row = Document(
+            company_id=prev_run.company_id,
+            source_id=src.id,
+            run_id=upd_run.id,
+            symbol=sym,
+            source_type="regulatory_release",
+            publisher=shock_ev_record["publisher"],
+            title=title,
+            document_url=shock_ev_record["document_url"],
+            document_hash=hashlib.sha256(f"{upd_run.id}|{ver.security_scan.document_hash}".encode()).hexdigest(),
+            retrieved_at=datetime.now(timezone.utc),
+            raw_text=ver.security_scan.sanitized_text[:10000],
+            status="ingested",
+        )
+        db.add(doc_row)
+        await db.flush()
+        db.add(
+            EvidenceChunk(
+                document_id=doc_row.id,
+                run_id=upd_run.id,
+                symbol=sym,
+                evidence_code="EV_SHOCK_001",
+                chunk_index=0,
+                page_number=1,
+                section="Verified Shock Assessment",
+                exact_excerpt=shock_ev_record["exact_excerpt"],
+                structured_data=shock_ev_record["structured_data"],
+                verification_status="verified_source",
+            )
+        )
+        await db.flush()
+
+        fc_svc = ForecastService(market_provider=self.market_provider)
+        fc = await fc_svc.commit_forecast(
+            db,
+            symbol=sym,
+            run_id=upd_run.id,
+            supporting_evidence=list(dict.fromkeys([*result.judge.evidence_ids, "EV_SHOCK_001"]))[:10],
+        )
+        forecast_after = {
+            "forecast_id": fc["forecast_id"],
+            "direction": fc["direction"],
+            "probability_outperform": fc["probability_outperform"],
+            "headline": fc["headline"],
+        }
+        return str(upd_run.id), forecast_after
 
     async def _reassess_with_real_agents(
         self,
@@ -330,96 +438,18 @@ class MarketShockService:
         final_state = await graph.ainvoke({"run_id": str(prev_run.id), "symbol": sym, "brief": brief})
         result = state_to_debate_result(final_state)
 
-        updated_run_id: str | None = None
-        forecast_after: dict[str, Any] | None = None
+        if ver.classification not in {"Verified", "Corroborated"}:
+            return result, None, None
 
-        # Only persist an updated thesis & recalculate forecast when event is genuinely Verified or Corroborated!
-        if ver.classification in {"Verified", "Corroborated"}:
-            upd_run = ResearchRun(
-                company_id=prev_run.company_id,
-                symbol=sym,
-                phase="phase_5_shock_update",
-                status="completed",
-                previous_run_id=prev_run.id,
-                shock_context_json={"title": title, "classification": ver.classification, "hash": ver.security_scan.document_hash},
-                market_summary_json=prev_run.market_summary_json,
-                fundamentals_json=prev_run.fundamentals_json,
-                filings_summary_json=prev_run.filings_summary_json,
-                news_sentiment_json=prev_run.news_sentiment_json,
-                derived_metrics_json=prev_run.derived_metrics_json,
-                validation_summary_json=prev_run.validation_summary_json,
-                judge_decision_json={
-                    "judge": result.judge.model_dump(mode="json"),
-                    "gate_summary": result.gate_summary.model_dump(mode="json"),
-                },
-                debate_status="completed",
-                completed_at=datetime.now(timezone.utc),
-            )
-            db.add(upd_run)
-            await db.flush()
-            updated_run_id = str(upd_run.id)
-
-            # Register the shock document + EV_SHOCK_001 chunk linked to updated run
-            src_res = await db.execute(
-                select(Source).where(Source.source_type == "regulatory_release", Source.publisher == "Shock Verifier")
-            )
-            src = src_res.scalar_one_or_none()
-            if src is None:
-                src = Source(
-                    source_type="regulatory_release",
-                    publisher="Shock Verifier",
-                    domain="rbi.org.in",
-                    reliability_tier="primary",
-                )
-                db.add(src)
-                await db.flush()
-
-            doc_row = Document(
-                company_id=prev_run.company_id,
-                source_id=src.id,
-                run_id=upd_run.id,
-                symbol=sym,
-                source_type="regulatory_release",
-                publisher=shock_ev_record["publisher"],
-                title=title,
-                document_url=shock_ev_record["document_url"],
-                document_hash=hashlib.sha256(f"{upd_run.id}|{ver.security_scan.document_hash}".encode()).hexdigest(),
-                retrieved_at=datetime.now(timezone.utc),
-                raw_text=ver.security_scan.sanitized_text[:10000],
-                status="ingested",
-            )
-            db.add(doc_row)
-            await db.flush()
-            db.add(
-                EvidenceChunk(
-                    document_id=doc_row.id,
-                    run_id=upd_run.id,
-                    symbol=sym,
-                    evidence_code="EV_SHOCK_001",
-                    chunk_index=0,
-                    page_number=1,
-                    section="Verified Shock Assessment",
-                    exact_excerpt=shock_ev_record["exact_excerpt"],
-                    structured_data=shock_ev_record["structured_data"],
-                    verification_status="verified_source",
-                )
-            )
-            await db.flush()
-
-            fc_svc = ForecastService(market_provider=self.market_provider)
-            fc = await fc_svc.commit_forecast(
-                db,
-                symbol=sym,
-                run_id=upd_run.id,
-                supporting_evidence=list(dict.fromkeys([*result.judge.evidence_ids, "EV_SHOCK_001"]))[:10],
-            )
-            forecast_after = {
-                "forecast_id": fc["forecast_id"],
-                "direction": fc["direction"],
-                "probability_outperform": fc["probability_outperform"],
-                "headline": fc["headline"],
-            }
-
+        updated_run_id, forecast_after = await self._persist_confirmed_shock_run(
+            db,
+            sym=sym,
+            title=title,
+            ver=ver,
+            prev_run=prev_run,
+            result=result,
+            shock_ev_record=shock_ev_record,
+        )
         return result, updated_run_id, forecast_after
 
     def _serialize_shock(self, s: MarketShock) -> dict[str, Any]:
@@ -442,15 +472,18 @@ class MarketShockService:
         }
 
     async def list_shocks(self, db: AsyncSession) -> list[dict[str, Any]]:
+        """List the 25 most recent Market Shock Arena evaluations."""
         res = await db.execute(select(MarketShock).order_by(MarketShock.created_at.desc()).limit(25))
         return [self._serialize_shock(s) for s in res.scalars().all()]
 
     async def get_shock(self, db: AsyncSession, shock_id: uuid.UUID) -> dict[str, Any] | None:
+        """Fetch a single evaluated Market Shock record by UUID."""
         res = await db.execute(select(MarketShock).where(MarketShock.id == shock_id))
         row = res.scalar_one_or_none()
         return self._serialize_shock(row) if row else None
 
     async def list_audit_logs(self, db: AsyncSession) -> list[dict[str, Any]]:
+        """Return the 50 most recent system security and audit trail entries."""
         res = await db.execute(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(50))
         return [
             {

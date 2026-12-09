@@ -10,6 +10,7 @@ router = APIRouter(prefix="/evidence", tags=["evidence"])
 
 
 def get_research_service() -> ResearchService:
+    """Provide a `ResearchService` instance for evidence inspection."""
     return ResearchService()
 
 
@@ -19,6 +20,7 @@ async def get_evidence_record(
     db: AsyncSession = Depends(get_db),
     service: ResearchService = Depends(get_research_service),
 ) -> dict:
+    """Retrieve full SHA-256 provenance and exact passage excerpt for an evidence UUID."""
     ev = await service.get_evidence_detail(db, evidence_id)
     if ev is None:
         raise HTTPException(status_code=404, detail=f"Evidence '{evidence_id}' not found.")

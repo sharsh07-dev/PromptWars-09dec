@@ -10,6 +10,7 @@ router = APIRouter(prefix="/market", tags=["market"])
 
 
 def get_market_service() -> MarketService:
+    """Provide a `MarketService` instance backed by `NSEMarketDataProvider`."""
     return MarketService(provider=NSEMarketDataProvider())
 
 
@@ -19,6 +20,7 @@ async def get_market_quote(
     db: AsyncSession = Depends(get_db),
     service: MarketService = Depends(get_market_service),
 ) -> MarketQuote:
+    """Return latest NSE quote and explicit staleness status for `symbol`."""
     quote = await service.get_quote(db, symbol)
     if quote.data_status == "unavailable":
         err_msg = quote.error_message or f"Quote unavailable for {symbol.upper()}"
@@ -34,6 +36,7 @@ async def get_market_history(
     db: AsyncSession = Depends(get_db),
     service: MarketService = Depends(get_market_service),
 ) -> HistoricalSeries:
+    """Return historical daily OHLCV candles for `symbol` over `months`."""
     history = await service.get_history(db, symbol, months=months)
     if history.data_status == "unavailable":
         raise HTTPException(
@@ -47,6 +50,7 @@ async def get_market_history(
 async def get_market_indices(
     service: MarketService = Depends(get_market_service),
 ) -> list[IndexQuote]:
+    """List broad NSE benchmark indices with latest index values."""
     return await service.get_indices()
 
 
@@ -54,5 +58,6 @@ async def get_market_indices(
 async def get_market_overview(
     service: MarketService = Depends(get_market_service),
 ) -> dict:
+    """Return NSE index snapshots, market breadth, and top gainers/losers."""
     return await service.get_market_overview()
 

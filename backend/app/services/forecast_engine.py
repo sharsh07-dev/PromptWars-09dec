@@ -16,6 +16,8 @@ HORIZON_LABEL = "4 weeks (20 trading sessions)"
 
 
 class CalibrationBin(BaseModel):
+    """Probability bin summary comparing predicted probabilities with observed hit rates."""
+
     bin_label: str
     mean_predicted: float
     observed_rate: float
@@ -23,6 +25,8 @@ class CalibrationBin(BaseModel):
 
 
 class WalkForwardMetrics(BaseModel):
+    """Out-of-sample walk-forward calibration and accuracy metrics."""
+
     sample_count: int
     brier_score: float
     baseline_brier_score: float
@@ -33,6 +37,8 @@ class WalkForwardMetrics(BaseModel):
 
 
 class TargetRange(BaseModel):
+    """Empirical quartile return and implied price range conditioned on forecast regime."""
+
     expected_return_low_pct: float
     expected_return_mid_pct: float
     expected_return_high_pct: float
@@ -46,6 +52,8 @@ class TargetRange(BaseModel):
 
 
 class ForecastComputationResult(BaseModel):
+    """Structured output of the deterministic walk-forward forecasting engine."""
+
     symbol: str
     benchmark: str = "NIFTY 50"
     horizon_trading_days: int = HORIZON_TRADING_DAYS
@@ -66,6 +74,7 @@ class ForecastComputationResult(BaseModel):
 
 
 def _add_trading_days(start: date, trading_days: int = 20) -> date:
+    """Advance `start` forward by `trading_days` Mon–Fri weekday sessions."""
     current = start
     added = 0
     while added < trading_days:
@@ -75,128 +84,97 @@ def _add_trading_days(start: date, trading_days: int = 20) -> date:
     return current
 
 
-def compute_walkforward_forecast(
+def _abstain_forecast(
     *,
     symbol: str,
-    stock_candles: list[HistoricalCandle],
-    index_rows: list[dict[str, Any]],
-    benchmark: str = "NIFTY 50",
-    horizon: int = HORIZON_TRADING_DAYS,
-    min_train_rows: int = 60,
-    min_oos_rows: int = 35,
+    benchmark: str,
+    headline: str,
+    horizon: int,
+    base_trade_date: date | None = None,
+    base_stock_close: float | None = None,
+    base_benchmark_close: float | None = None,
+    assumptions: list[str] | None = None,
 ) -> ForecastComputationResult:
-    """Train & calibrate outperformance probability strictly chronologically (zero lookahead leakage)."""
-    sym = symbol.strip().upper()
+    """Construct a standardized ABSTAINED forecast when historical sample requirements are unmet."""
+    ref_date = base_trade_date or date.today()
+    return ForecastComputationResult(
+        symbol=symbol,
+        benchmark=benchmark,
+        direction="ABSTAINED",
+        probability_outperform=None,
+        headline=headline,
+        base_trade_date=base_trade_date,
+        base_stock_close=base_stock_close,
+        base_benchmark_close=base_benchmark_close,
+        evaluation_date=_add_trading_days(ref_date, horizon),
+        calibration_status="abstained_insufficient_data",
+        assumptions=assumptions or [],
+    )
 
-    if not stock_candles or not index_rows:
-        today = date.today()
-        return ForecastComputationResult(
-            symbol=sym,
-            benchmark=benchmark,
-            direction="ABSTAINED",
-            probability_outperform=None,
-            headline=f"Abstained: insufficient historical price or {benchmark} data for {sym}.",
-            evaluation_date=_add_trading_days(today, horizon),
-            calibration_status="abstained_insufficient_data",
-            assumptions=["Model abstains when external market history is unavailable."],
-        )
 
-    stock_by_date = {c.trade_date: c for c in stock_candles if c.close > 0}
-    index_by_date = {
-        date.fromisoformat(str(r["date"])): float(r["close"])
-        for r in index_rows
-        if r.get("date") and r.get("close") and float(r["close"]) > 0
-    }
-    common_dates = sorted(set(stock_by_date) & set(index_by_date))
-
-    if len(common_dates) < (60 + min_train_rows + min_oos_rows):
-        last_d = common_dates[-1] if common_dates else date.today()
-        return ForecastComputationResult(
-            symbol=sym,
-            benchmark=benchmark,
-            direction="ABSTAINED",
-            probability_outperform=None,
-            headline=(
-                f"Abstained: only {len(common_dates)} aligned trading sessions available for {sym}; "
-                f"at least {60 + min_train_rows + min_oos_rows} required for out-of-sample calibration."
-            ),
-            base_trade_date=last_d if common_dates else None,
-            base_stock_close=stock_by_date[last_d].close if common_dates else None,
-            base_benchmark_close=index_by_date[last_d] if common_dates else None,
-            evaluation_date=_add_trading_days(last_d, horizon),
-            calibration_status="abstained_insufficient_data",
-            assumptions=["Model abstains rather than emitting an uncalibrated probability."],
-        )
-
+def _build_causal_feature_matrix(
+    common_dates: list[date],
+    stock_by_date: dict[date, HistoricalCandle],
+    index_by_date: dict[date, float],
+    horizon: int,
+    lookback: int = 60,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Build strictly causal rolling technical/relative-strength features and forward targets."""
     closes = np.array([stock_by_date[d].close for d in common_dates], dtype=float)
     volumes = np.array([float(stock_by_date[d].volume or 0.0) for d in common_dates], dtype=float)
     bench = np.array([index_by_date[d] for d in common_dates], dtype=float)
     daily_rets = np.zeros_like(closes)
     daily_rets[1:] = (closes[1:] - closes[:-1]) / closes[:-1]
 
-    # Build causal feature matrix starting at index 60 (needs 60-day lookback)
-    start_idx = 60
-    n = len(common_dates)
     features_list: list[list[float]] = []
-    dates_feat: list[date] = []
-
-    for i in range(start_idx, n):
+    for i in range(lookback, len(common_dates)):
         ret_5d = (closes[i] / closes[i - 5]) - 1.0
         ret_20d = (closes[i] / closes[i - 20]) - 1.0
         ret_60d = (closes[i] / closes[i - 60]) - 1.0
-        bench_20d = (bench[i] / bench[i - 20]) - 1.0
-        bench_60d = (bench[i] / bench[i - 60]) - 1.0
-        excess_20d = ret_20d - bench_20d
-        excess_60d = ret_60d - bench_60d
+        excess_20d = ret_20d - ((bench[i] / bench[i - 20]) - 1.0)
+        excess_60d = ret_60d - ((bench[i] / bench[i - 60]) - 1.0)
         vol_20d = float(np.std(daily_rets[i - 19 : i + 1]) * math.sqrt(252.0))
         sma_20 = float(np.mean(closes[i - 19 : i + 1]))
         dist_sma20 = (closes[i] / sma_20) - 1.0 if sma_20 > 0 else 0.0
         avg_vol20 = float(np.mean(volumes[i - 19 : i + 1]))
         vol_ratio = (volumes[i] / avg_vol20) if avg_vol20 > 0 else 1.0
-
         features_list.append(
             [ret_5d, ret_20d, ret_60d, excess_20d, excess_60d, vol_20d, dist_sma20, vol_ratio]
         )
-        dates_feat.append(common_dates[i])
 
     X_all = np.array(features_list, dtype=float)
-    # Forward 20-day binary labels exist up to n - 1 - horizon
-    labeled_count = len(features_list) - horizon
-    if labeled_count < (min_train_rows + min_oos_rows):
-        last_d = common_dates[-1]
-        return ForecastComputationResult(
-            symbol=sym,
-            benchmark=benchmark,
-            direction="ABSTAINED",
-            probability_outperform=None,
-            headline=f"Abstained: insufficient labeled 20-day windows ({labeled_count}) for walk-forward calibration.",
-            base_trade_date=last_d,
-            base_stock_close=float(closes[-1]),
-            base_benchmark_close=float(bench[-1]),
-            evaluation_date=_add_trading_days(last_d, horizon),
-            calibration_status="abstained_insufficient_data",
-        )
-
+    labeled_count = max(0, len(features_list) - horizon)
     y_all = np.zeros(labeled_count, dtype=int)
     fwd_stock_all = np.zeros(labeled_count, dtype=float)
     fwd_excess_all = np.zeros(labeled_count, dtype=float)
     for k in range(labeled_count):
-        i = start_idx + k
+        i = lookback + k
         fwd_stock = (closes[i + horizon] / closes[i]) - 1.0
         fwd_bench = (bench[i + horizon] / bench[i]) - 1.0
         fwd_stock_all[k] = fwd_stock * 100.0
         fwd_excess_all[k] = (fwd_stock - fwd_bench) * 100.0
         y_all[k] = 1 if fwd_stock > fwd_bench else 0
 
-    # Chronological expanding-window walk-forward validation (with horizon embargo!)
+    return closes, bench, X_all, y_all, fwd_stock_all, fwd_excess_all
+
+
+def _run_embargoed_walkforward(
+    X_all: np.ndarray,
+    y_all: np.ndarray,
+    fwd_stock_all: np.ndarray,
+    fwd_excess_all: np.ndarray,
+    labeled_count: int,
+    horizon: int,
+    min_train_rows: int,
+    step: int = 5,
+) -> tuple[list[float], list[int], list[float], list[float]]:
+    """Run expanding-window walk-forward evaluation with a `horizon`-session label embargo."""
     oos_raw_probs: list[float] = []
     oos_targets: list[int] = []
     oos_fwd_stock: list[float] = []
     oos_fwd_excess: list[float] = []
-    step = 5
 
     for pred_idx in range(min_train_rows + horizon, labeled_count, step):
-        # Strictly embargoed training cutoff: only observations whose 20D outcome resolved BEFORE pred_idx
         train_end = pred_idx - horizon
         X_train = X_all[:train_end]
         y_train = y_all[:train_end]
@@ -216,85 +194,71 @@ def compute_walkforward_forecast(
         oos_fwd_stock.extend(fwd_stock_all[pred_idx:batch_end].tolist())
         oos_fwd_excess.extend(fwd_excess_all[pred_idx:batch_end].tolist())
 
-    if len(oos_targets) < min_oos_rows or len(set(oos_targets)) < 2:
-        last_d = common_dates[-1]
-        return ForecastComputationResult(
-            symbol=sym,
-            benchmark=benchmark,
-            direction="ABSTAINED",
-            probability_outperform=None,
-            headline=f"Abstained: only {len(oos_targets)} walk-forward evaluation samples available.",
-            base_trade_date=last_d,
-            base_stock_close=float(closes[-1]),
-            base_benchmark_close=float(bench[-1]),
-            evaluation_date=_add_trading_days(last_d, horizon),
-            calibration_status="abstained_insufficient_data",
-        )
+    return oos_raw_probs, oos_targets, oos_fwd_stock, oos_fwd_excess
 
+
+def _fit_platt_calibrator(
+    oos_raw_probs: list[float],
+    oos_targets: list[int],
+) -> tuple[LogisticRegression, np.ndarray, WalkForwardMetrics]:
+    """Fit Platt logistic scaling on OOS log-odds and compute Brier, log loss, and reliability bins."""
     oos_raw_arr = np.clip(np.array(oos_raw_probs, dtype=float), 1e-4, 1.0 - 1e-4)
     oos_y_arr = np.array(oos_targets, dtype=int)
-
-    # Platt scaling on strictly out-of-sample walk-forward log-odds
     oos_logits = np.log(oos_raw_arr / (1.0 - oos_raw_arr)).reshape(-1, 1)
+
     calibrator = LogisticRegression(C=1.0, max_iter=300, random_state=42)
     calibrator.fit(oos_logits, oos_y_arr)
     oos_cal_probs = np.clip(calibrator.predict_proba(oos_logits)[:, 1], 0.05, 0.95)
 
     brier = float(brier_score_loss(oos_y_arr, oos_cal_probs))
     base_rate = float(np.mean(oos_y_arr))
-    baseline_probs = np.full_like(oos_cal_probs, base_rate)
-    baseline_brier = float(brier_score_loss(oos_y_arr, baseline_probs))
+    baseline_brier = float(brier_score_loss(oos_y_arr, np.full_like(oos_cal_probs, base_rate)))
     ll = float(log_loss(oos_y_arr, oos_cal_probs))
     hit_rate = float(np.mean((oos_cal_probs >= 0.5).astype(int) == oos_y_arr))
 
-    # Build 4-quantile / probability-bucket calibration curve
     bins: list[CalibrationBin] = []
-    edges = [(0.0, 0.4), (0.4, 0.5), (0.5, 0.6), (0.6, 1.01)]
-    for lo, hi in edges:
+    for lo, hi in ((0.0, 0.4), (0.4, 0.5), (0.5, 0.6), (0.6, 1.01)):
         mask = (oos_cal_probs >= lo) & (oos_cal_probs < hi)
         if np.any(mask):
             bins.append(
                 CalibrationBin(
-                    bin_label=f"{int(lo*100)}–{min(100, int(hi*100))}%",
+                    bin_label=f"{int(lo * 100)}–{min(100, int(hi * 100))}%",
                     mean_predicted=round(float(np.mean(oos_cal_probs[mask])), 4),
                     observed_rate=round(float(np.mean(oos_y_arr[mask])), 4),
                     count=int(np.sum(mask)),
                 )
             )
 
-    # Fit final model on all available resolved labels up to n - horizon, predict today's vector X_all[-1]
-    final_scaler = StandardScaler()
-    X_resolved_scaled = final_scaler.fit_transform(X_all[:labeled_count])
-    final_clf = LogisticRegression(C=0.5, max_iter=500, random_state=42)
-    final_clf.fit(X_resolved_scaled, y_all)
+    metrics = WalkForwardMetrics(
+        sample_count=len(oos_targets),
+        brier_score=round(brier, 4),
+        baseline_brier_score=round(baseline_brier, 4),
+        log_loss_value=round(ll, 4),
+        hit_rate=round(hit_rate, 4),
+        base_outperform_rate=round(base_rate, 4),
+        calibration_bins=bins,
+    )
+    return calibrator, oos_cal_probs, metrics
 
-    latest_scaled = final_scaler.transform(X_all[-1].reshape(1, -1))
-    raw_latest = float(np.clip(final_clf.predict_proba(latest_scaled)[0, 1], 1e-4, 1.0 - 1e-4))
-    latest_logit = np.array([[math.log(raw_latest / (1.0 - raw_latest))]])
-    calibrated_prob = float(np.clip(calibrator.predict_proba(latest_logit)[0, 1], 0.05, 0.95))
-    calibrated_prob = round(calibrated_prob, 4)
 
-    direction: Literal["OUTPERFORM", "UNDERPERFORM"] = "OUTPERFORM" if calibrated_prob >= 0.50 else "UNDERPERFORM"
-    pct_display = round(calibrated_prob * 100.0, 1)
-    under_pct_display = round((1.0 - calibrated_prob) * 100.0, 1)
-    last_d = common_dates[-1]
-    eval_date = _add_trading_days(last_d, horizon)
-
-    # Causal conditional target return & price range from walk-forward out-of-sample cohort
+def _compute_target_range(
+    oos_cal_probs: np.ndarray,
+    oos_fwd_stock: list[float],
+    oos_fwd_excess: list[float],
+    direction: Literal["OUTPERFORM", "UNDERPERFORM"],
+    spot: float,
+) -> TargetRange:
+    """Derive 25th/50th/75th percentile forward return bands from matching OOS regime samples."""
     oos_stock_arr = np.array(oos_fwd_stock, dtype=float)
     oos_excess_arr = np.array(oos_fwd_excess, dtype=float)
     regime_mask = (oos_cal_probs >= 0.50) if direction == "OUTPERFORM" else (oos_cal_probs < 0.50)
-    if int(np.sum(regime_mask)) >= 8:
-        cohort_stock = oos_stock_arr[regime_mask]
-        cohort_excess = oos_excess_arr[regime_mask]
-    else:
-        cohort_stock = oos_stock_arr
-        cohort_excess = oos_excess_arr
+    use_regime = int(np.sum(regime_mask)) >= 8
+    cohort_stock = oos_stock_arr[regime_mask] if use_regime else oos_stock_arr
+    cohort_excess = oos_excess_arr[regime_mask] if use_regime else oos_excess_arr
 
     ret_low, ret_mid, ret_high = [round(float(x), 2) for x in np.percentile(cohort_stock, [25, 50, 75])]
     ex_low, ex_mid, ex_high = [round(float(x), 2) for x in np.percentile(cohort_excess, [25, 50, 75])]
-    spot = float(closes[-1])
-    target_range = TargetRange(
+    return TargetRange(
         expected_return_low_pct=ret_low,
         expected_return_mid_pct=ret_mid,
         expected_return_high_pct=ret_high,
@@ -306,14 +270,10 @@ def compute_walkforward_forecast(
         target_price_high=round(spot * (1.0 + ret_high / 100.0), 2),
     )
 
-    headline = (
-        f"{pct_display}% estimated probability that {sym} will beat {benchmark} over the next 4 weeks ({horizon} trading sessions)."
-        if direction == "OUTPERFORM"
-        else f"{under_pct_display}% estimated probability that {sym} will trail {benchmark} over the next 4 weeks ({horizon} trading sessions) (beat prob {pct_display}%)."
-    )
 
-    latest_vec = X_all[-1]
-    features_dict = {
+def _format_latest_features(latest_vec: np.ndarray) -> dict[str, float]:
+    """Format the latest standardized feature observation for inspection and persistence."""
+    return {
         "ret_5d_pct": round(float(latest_vec[0] * 100.0), 2),
         "ret_20d_pct": round(float(latest_vec[1] * 100.0), 2),
         "ret_60d_pct": round(float(latest_vec[2] * 100.0), 2),
@@ -323,6 +283,104 @@ def compute_walkforward_forecast(
         "dist_from_sma20_pct": round(float(latest_vec[6] * 100.0), 2),
         "volume_ratio_20d": round(float(latest_vec[7]), 2),
     }
+
+
+def compute_walkforward_forecast(
+    *,
+    symbol: str,
+    stock_candles: list[HistoricalCandle],
+    index_rows: list[dict[str, Any]],
+    benchmark: str = "NIFTY 50",
+    horizon: int = HORIZON_TRADING_DAYS,
+    min_train_rows: int = 60,
+    min_oos_rows: int = 35,
+) -> ForecastComputationResult:
+    """Train & calibrate outperformance probability strictly chronologically (zero lookahead leakage)."""
+    sym = symbol.strip().upper()
+    if not stock_candles or not index_rows:
+        return _abstain_forecast(
+            symbol=sym,
+            benchmark=benchmark,
+            horizon=horizon,
+            headline=f"Abstained: insufficient historical price or {benchmark} data for {sym}.",
+            assumptions=["Model abstains when external market history is unavailable."],
+        )
+
+    stock_by_date = {c.trade_date: c for c in stock_candles if c.close > 0}
+    index_by_date = {
+        date.fromisoformat(str(r["date"])): float(r["close"])
+        for r in index_rows
+        if r.get("date") and r.get("close") and float(r["close"]) > 0
+    }
+    common_dates = sorted(set(stock_by_date) & set(index_by_date))
+    required_dates = 60 + min_train_rows + min_oos_rows
+    if len(common_dates) < required_dates:
+        last_d = common_dates[-1] if common_dates else None
+        return _abstain_forecast(
+            symbol=sym,
+            benchmark=benchmark,
+            horizon=horizon,
+            base_trade_date=last_d,
+            base_stock_close=stock_by_date[last_d].close if last_d else None,
+            base_benchmark_close=index_by_date[last_d] if last_d else None,
+            headline=(
+                f"Abstained: only {len(common_dates)} aligned trading sessions available for {sym}; "
+                f"at least {required_dates} required for out-of-sample calibration."
+            ),
+            assumptions=["Model abstains rather than emitting an uncalibrated probability."],
+        )
+
+    closes, bench, X_all, y_all, fwd_stock_all, fwd_excess_all = _build_causal_feature_matrix(
+        common_dates, stock_by_date, index_by_date, horizon
+    )
+    labeled_count = len(y_all)
+    if labeled_count < (min_train_rows + min_oos_rows):
+        return _abstain_forecast(
+            symbol=sym,
+            benchmark=benchmark,
+            horizon=horizon,
+            base_trade_date=common_dates[-1],
+            base_stock_close=float(closes[-1]),
+            base_benchmark_close=float(bench[-1]),
+            headline=f"Abstained: insufficient labeled 20-day windows ({labeled_count}) for walk-forward calibration.",
+        )
+
+    oos_raw_probs, oos_targets, oos_fwd_stock, oos_fwd_excess = _run_embargoed_walkforward(
+        X_all, y_all, fwd_stock_all, fwd_excess_all, labeled_count, horizon, min_train_rows
+    )
+    if len(oos_targets) < min_oos_rows or len(set(oos_targets)) < 2:
+        return _abstain_forecast(
+            symbol=sym,
+            benchmark=benchmark,
+            horizon=horizon,
+            base_trade_date=common_dates[-1],
+            base_stock_close=float(closes[-1]),
+            base_benchmark_close=float(bench[-1]),
+            headline=f"Abstained: only {len(oos_targets)} walk-forward evaluation samples available.",
+        )
+
+    calibrator, oos_cal_probs, metrics = _fit_platt_calibrator(oos_raw_probs, oos_targets)
+
+    final_scaler = StandardScaler()
+    X_resolved_scaled = final_scaler.fit_transform(X_all[:labeled_count])
+    final_clf = LogisticRegression(C=0.5, max_iter=500, random_state=42)
+    final_clf.fit(X_resolved_scaled, y_all)
+
+    latest_scaled = final_scaler.transform(X_all[-1].reshape(1, -1))
+    raw_latest = float(np.clip(final_clf.predict_proba(latest_scaled)[0, 1], 1e-4, 1.0 - 1e-4))
+    latest_logit = np.array([[math.log(raw_latest / (1.0 - raw_latest))]])
+    calibrated_prob = round(float(np.clip(calibrator.predict_proba(latest_logit)[0, 1], 0.05, 0.95)), 4)
+
+    direction: Literal["OUTPERFORM", "UNDERPERFORM"] = "OUTPERFORM" if calibrated_prob >= 0.50 else "UNDERPERFORM"
+    pct_display = round(calibrated_prob * 100.0, 1)
+    under_pct_display = round((1.0 - calibrated_prob) * 100.0, 1)
+    last_d = common_dates[-1]
+    target_range = _compute_target_range(oos_cal_probs, oos_fwd_stock, oos_fwd_excess, direction, float(closes[-1]))
+    headline = (
+        f"{pct_display}% estimated probability that {sym} will beat {benchmark} over the next 4 weeks ({horizon} trading sessions)."
+        if direction == "OUTPERFORM"
+        else f"{under_pct_display}% estimated probability that {sym} will trail {benchmark} over the next 4 weeks ({horizon} trading sessions) (beat prob {pct_display}%)."
+    )
 
     return ForecastComputationResult(
         symbol=sym,
@@ -336,19 +394,11 @@ def compute_walkforward_forecast(
         base_stock_close=float(closes[-1]),
         base_benchmark_close=float(bench[-1]),
         base_trade_date=last_d,
-        evaluation_date=eval_date,
+        evaluation_date=_add_trading_days(last_d, horizon),
         model_version=MODEL_VERSION,
         calibration_status="calibrated",
-        walkforward_metrics=WalkForwardMetrics(
-            sample_count=len(oos_targets),
-            brier_score=round(brier, 4),
-            baseline_brier_score=round(baseline_brier, 4),
-            log_loss_value=round(ll, 4),
-            hit_rate=round(hit_rate, 4),
-            base_outperform_rate=round(base_rate, 4),
-            calibration_bins=bins,
-        ),
-        features=features_dict,
+        walkforward_metrics=metrics,
+        features=_format_latest_features(X_all[-1]),
         assumptions=[
             "Returns are close-to-close split/bonus-adjusted price changes excluding dividends, matching NSE Bhavcopy MCP.",
             "Walk-forward training uses strictly causal expanding windows with a 20-session label embargo.",

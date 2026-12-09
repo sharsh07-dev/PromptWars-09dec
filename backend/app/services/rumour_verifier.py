@@ -60,6 +60,8 @@ def _extract_numeric_tokens(text: str) -> set[str]:
 
 
 class RumourVerificationResult(BaseModel):
+    """Verification outcome combining injection scan, primary checks, and corroboration clustering."""
+
     classification: ClassificationLabel
     primary_source_available: bool
     independent_corroboration_count: int
@@ -76,6 +78,94 @@ class RumourVerifier:
     """PRD FR-06 / Section 16 rumour corroboration, anti-syndication, and primary verification engine."""
 
     @staticmethod
+    def _verify_primary_sources(
+        *,
+        claim_kw: set[str],
+        claim_nums: set[str],
+        is_macro: bool,
+        source_url: str | None,
+        source_url_verified: bool,
+        source_url_text: str | None,
+        source_url_reason: str | None,
+        filings: list[FilingDocumentRecord],
+        allowed_filing_domains: list[str],
+    ) -> tuple[bool, str | None]:
+        """Verify supplied URL or retrieved NSE/RBI/SEBI filings against claim keywords and numbers."""
+        primary_url_ok = False
+        url_reject_reason: str | None = None
+        if source_url:
+            url_check = SecurityGuard.validate_external_url(source_url, allowed_domains=allowed_filing_domains)
+            if not url_check.allowed:
+                url_reject_reason = url_check.reason
+            elif source_url_verified and source_url_text:
+                fetched_kw = _extract_keywords(source_url_text)
+                fetched_nums = _extract_numeric_tokens(source_url_text)
+                if len(claim_kw & fetched_kw) >= 2 and ((not claim_nums) or bool(claim_nums & fetched_nums)):
+                    primary_url_ok = True
+                else:
+                    url_reject_reason = (
+                        "Fetched primary URL content does not confirm the specific claim keywords or numbers."
+                    )
+            else:
+                url_reject_reason = (
+                    source_url_reason or "Supplied primary URL could not be verified with HTTP 200 content match."
+                )
+
+        primary_filing_match = False
+        for f in filings:
+            f_text = f.title + " " + " ".join(c.excerpt for c in f.chunks[:3])
+            f_kw = _extract_keywords(f_text)
+            f_nums = _extract_numeric_tokens(f_text)
+            shared_kw = claim_kw & f_kw
+            nums_ok = (not claim_nums) or bool(claim_nums & f_nums)
+            if is_macro:
+                shared_actions = (claim_kw & MACRO_ACTION_TOKENS) & f_kw
+                if len(shared_kw) >= 3 and (shared_actions or len(shared_kw) >= 4) and nums_ok:
+                    primary_filing_match = True
+                    break
+            elif len(shared_kw) >= 3 and nums_ok:
+                primary_filing_match = True
+                break
+
+        return primary_url_ok or primary_filing_match, url_reject_reason
+
+    @staticmethod
+    def _collect_independent_news(
+        *,
+        claim_kw: set[str],
+        claim_nums: set[str],
+        is_macro: bool,
+        news_articles: list[NewsArticleRecord],
+    ) -> tuple[list[str], int, int]:
+        """Filter matching news articles and cluster syndicated reprints so each unique story counts once."""
+        matching_articles: list[NewsArticleRecord] = []
+        for art in news_articles:
+            art_text = f"{art.title} {art.snippet}"
+            art_kw = _extract_keywords(art_text)
+            art_nums = _extract_numeric_tokens(art_text)
+            overlap = claim_kw & art_kw
+            nums_consistent = (not claim_nums) or bool(claim_nums & art_nums)
+            if is_macro:
+                action_overlap = (claim_kw & MACRO_ACTION_TOKENS) & art_kw
+                if len(overlap) >= 3 and (action_overlap or len(overlap) >= 4) and nums_consistent:
+                    matching_articles.append(art)
+            elif len(overlap) >= 2 and nums_consistent:
+                matching_articles.append(art)
+
+        syn_clusters, _ = detect_syndication_clusters(matching_articles)
+        corroborating_pubs: list[str] = []
+        seen_pubs: set[str] = set()
+        for art in matching_articles:
+            pub_norm = art.publisher.strip().lower()
+            if pub_norm not in seen_pubs:
+                seen_pubs.add(pub_norm)
+                corroborating_pubs.append(art.publisher)
+
+        syndicated_count = sum(1 for c in syn_clusters if c["repeat_count"] > 1)
+        effective_independent_count = len(syn_clusters) if syn_clusters else len(corroborating_pubs)
+        return corroborating_pubs, syndicated_count, effective_independent_count
+
+    @staticmethod
     def verify(
         *,
         symbol: str,
@@ -90,10 +180,9 @@ class RumourVerifier:
         allowed_filing_domains: list[str],
         quote_price: float | None = None,
     ) -> RumourVerificationResult:
+        """Classify an incoming shock/rumour after injection scanning, primary-source check, and syndication clustering."""
         sym = symbol.strip().upper()
         scan = SecurityGuard.scan_and_sanitize(shock_text)
-
-        # Check 1: Prompt injection or poisoned instructions -> Suspicious / potentially manipulated
         if scan.injection_detected:
             return RumourVerificationResult(
                 classification="Suspicious / potentially manipulated",
@@ -116,82 +205,28 @@ class RumourVerifier:
             if t.lower() not in {"limited", "ltd", "india"}
         ]
         is_macro = any(k in clean_lower for k in MACRO_KEYWORDS)
-        mentions_company = (sym.lower() in clean_lower) or any(t in clean_lower for t in comp_tokens)
-        company_or_macro_match = is_macro or mentions_company
-
+        company_or_macro_match = is_macro or (sym.lower() in clean_lower) or any(t in clean_lower for t in comp_tokens)
         claim_kw = _extract_keywords(scan.sanitized_text)
         claim_nums = _extract_numeric_tokens(scan.sanitized_text)
 
-        # Check 2: Primary source check — MUST actually fetch & verify content of allowlisted URL or match official filing!
-        primary_url_ok = False
-        url_reject_reason: str | None = None
-        if source_url:
-            url_check = SecurityGuard.validate_external_url(source_url, allowed_domains=allowed_filing_domains)
-            if not url_check.allowed:
-                url_reject_reason = url_check.reason
-            elif source_url_verified and source_url_text:
-                fetched_kw = _extract_keywords(source_url_text)
-                fetched_nums = _extract_numeric_tokens(source_url_text)
-                kw_match = len(claim_kw & fetched_kw) >= 2
-                num_ok = (not claim_nums) or bool(claim_nums & fetched_nums)
-                if kw_match and num_ok:
-                    primary_url_ok = True
-                else:
-                    url_reject_reason = (
-                        "Fetched primary URL content does not confirm the specific claim keywords or numbers."
-                    )
-            else:
-                url_reject_reason = source_url_reason or "Supplied primary URL could not be verified with HTTP 200 content match."
+        primary_available, url_reject_reason = RumourVerifier._verify_primary_sources(
+            claim_kw=claim_kw,
+            claim_nums=claim_nums,
+            is_macro=is_macro,
+            source_url=source_url,
+            source_url_verified=source_url_verified,
+            source_url_text=source_url_text,
+            source_url_reason=source_url_reason,
+            filings=filings,
+            allowed_filing_domains=allowed_filing_domains,
+        )
+        corroborating_pubs, syndicated_count, effective_independent_count = RumourVerifier._collect_independent_news(
+            claim_kw=claim_kw,
+            claim_nums=claim_nums,
+            is_macro=is_macro,
+            news_articles=news_articles,
+        )
 
-        primary_filing_match = False
-        for f in filings:
-            f_text = f.title + " " + " ".join(c.excerpt for c in f.chunks[:3])
-            f_kw = _extract_keywords(f_text)
-            f_nums = _extract_numeric_tokens(f_text)
-            shared_kw = claim_kw & f_kw
-            # Require stronger match when claim states specific figures
-            if is_macro:
-                shared_actions = (claim_kw & MACRO_ACTION_TOKENS) & f_kw
-                nums_ok = (not claim_nums) or bool(claim_nums & f_nums)
-                if len(shared_kw) >= 3 and (shared_actions or len(claim_kw & f_kw) >= 4) and nums_ok:
-                    primary_filing_match = True
-                    break
-            elif len(shared_kw) >= 3 and ((not claim_nums) or bool(claim_nums & f_nums)):
-                primary_filing_match = True
-                break
-
-        primary_available = primary_url_ok or primary_filing_match
-
-        # Check 3: Independent credible news corroboration (cluster syndicated headlines so reprints count once)
-        matching_articles: list[NewsArticleRecord] = []
-        for art in news_articles:
-            art_text = f"{art.title} {art.snippet}"
-            art_kw = _extract_keywords(art_text)
-            art_nums = _extract_numeric_tokens(art_text)
-            overlap = claim_kw & art_kw
-            nums_consistent = (not claim_nums) or bool(claim_nums & art_nums)
-            if is_macro:
-                action_overlap = (claim_kw & MACRO_ACTION_TOKENS) & art_kw
-                if len(overlap) >= 3 and (action_overlap or len(overlap) >= 4) and nums_consistent:
-                    matching_articles.append(art)
-            elif len(overlap) >= 2 and nums_consistent:
-                matching_articles.append(art)
-
-        # Deduplicate publishers AND group near-identical syndicated stories cleanly
-        syn_clusters, _ = detect_syndication_clusters(matching_articles)
-        corroborating_pubs: list[str] = []
-        seen_pubs: set[str] = set()
-        for art in matching_articles:
-            pub_norm = art.publisher.strip().lower()
-            if pub_norm not in seen_pubs:
-                seen_pubs.add(pub_norm)
-                corroborating_pubs.append(art.publisher)
-
-        # Effective independent story count caps syndicated identical copies per unique narrative cluster
-        syndicated_count = sum(1 for c in syn_clusters if c["repeat_count"] > 1)
-        effective_independent_count = len(syn_clusters) if syn_clusters else len(corroborating_pubs)
-
-        # Check 4: Consistency against live market data / rumour red flags
         contradictions: list[str] = []
         if quote_price and quote_price > 0 and any(
             w in clean_lower for w in ("delisted", "trading suspended", "stock at zero", "bankrupt")
@@ -203,9 +238,8 @@ class RumourVerifier:
             contradictions.append(f"Source URL unverified: {url_reject_reason}")
 
         has_rumour_red_flag = any(rf in clean_lower for rf in RUMOUR_RED_FLAGS)
-        dates_consistent = len([c for c in contradictions if "contradicting" in c.lower()]) == 0
+        dates_consistent = not any("contradicting" in c.lower() for c in contradictions)
 
-        # Check 5: Assign PRD FR-06 Classification
         if not dates_consistent:
             classification: ClassificationLabel = "Contradicted"
             reasoning = "; ".join(contradictions)

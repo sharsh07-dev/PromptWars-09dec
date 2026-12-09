@@ -12,6 +12,8 @@ router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
 
 class ProposeAllocationRequest(BaseModel):
+    """Virtual buy or sell allocation proposal validated against risk limits."""
+
     symbol: str = Field(..., min_length=1, max_length=32)
     side: Literal["BUY", "SELL"] = "BUY"
     allocation_pct: float | None = Field(default=None, gt=0.0, le=100.0)
@@ -20,11 +22,14 @@ class ProposeAllocationRequest(BaseModel):
 
 
 class StressTestRequest(BaseModel):
+    """Shock drop scenario parameters for portfolio stress testing."""
+
     market_drop_pct: float = Field(default=10.0, gt=0.0, le=60.0)
     sector_filter: str | None = Field(default=None, max_length=120)
 
 
 def get_portfolio_service() -> PortfolioService:
+    """Provide a `PortfolioService` instance for dependency injection."""
     return PortfolioService()
 
 
@@ -33,6 +38,7 @@ async def get_portfolio(
     db: AsyncSession = Depends(get_db),
     service: PortfolioService = Depends(get_portfolio_service),
 ) -> dict:
+    """Return cash balance, holdings, sector weights, drawdown, and active risk rules."""
     return await service.get_portfolio_summary(db)
 
 
@@ -41,6 +47,7 @@ async def get_portfolio_positions(
     db: AsyncSession = Depends(get_db),
     service: PortfolioService = Depends(get_portfolio_service),
 ) -> list[dict]:
+    """List current paper portfolio positions with mark-to-market valuations."""
     summary = await service.get_portfolio_summary(db)
     return summary["positions"]
 
@@ -50,6 +57,7 @@ async def get_portfolio_performance(
     db: AsyncSession = Depends(get_db),
     service: PortfolioService = Depends(get_portfolio_service),
 ) -> dict:
+    """Return portfolio equity, PnL, drawdown, and NIFTY 50 benchmark comparison."""
     summary = await service.get_portfolio_summary(db)
     return {
         "initial_capital": summary["initial_capital"],
@@ -71,6 +79,7 @@ async def propose_allocation(
     db: AsyncSession = Depends(get_db),
     service: PortfolioService = Depends(get_portfolio_service),
 ) -> dict:
+    """Validate and execute a paper BUY/SELL trade subject to deterministic risk limits."""
     if payload.allocation_pct is None and payload.quantity is None:
         raise HTTPException(
             status_code=422,
@@ -92,6 +101,7 @@ async def stress_test_portfolio(
     db: AsyncSession = Depends(get_db),
     service: PortfolioService = Depends(get_portfolio_service),
 ) -> dict:
+    """Simulate a sudden broad or sector-specific drawdown on current holdings."""
     return await service.simulate_stress_test(
         db,
         market_drop_pct=payload.market_drop_pct,
@@ -104,5 +114,6 @@ async def reset_portfolio(
     db: AsyncSession = Depends(get_db),
     service: PortfolioService = Depends(get_portfolio_service),
 ) -> dict:
+    """Reset the simulated paper portfolio back to starting virtual capital."""
     return await service.reset_portfolio(db)
 

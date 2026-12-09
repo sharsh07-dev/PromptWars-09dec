@@ -100,6 +100,7 @@ class PortfolioService:
         )
 
     async def get_portfolio_summary(self, db: AsyncSession) -> dict[str, Any]:
+        """Compute mark-to-market portfolio valuation, sector weights, drawdown, and history."""
         portfolio = await self.get_or_create_portfolio(db)
         positions = await self._load_positions(db, portfolio.id)
         current_nifty = await self._refresh_positions_mtm(db, portfolio, positions)
@@ -217,6 +218,7 @@ class PortfolioService:
         quantity: int | None = None,
         run_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
+        """Validate a paper order under pessimistic locking and execute it if compliant."""
         sym = symbol.strip().upper()
         portfolio = await self.get_or_create_portfolio(db, lock_for_update=True)
         positions = await self._load_positions(db, portfolio.id)
@@ -420,6 +422,7 @@ class PortfolioService:
         }
 
     async def reset_portfolio(self, db: AsyncSession) -> dict[str, Any]:
+        """Reset all holdings and cash balance to the default virtual starting capital."""
         portfolio = await self.get_or_create_portfolio(db)
         rules = RiskRules()
         idx = await self.market_provider.get_index_data("NIFTY 50")

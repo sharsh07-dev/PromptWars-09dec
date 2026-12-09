@@ -83,6 +83,8 @@ NEGATIONS = {"no", "not", "never", "without", "denies", "denied", "avoids"}
 
 
 class ArticleSentiment(BaseModel):
+    """Deterministic lexicon sentiment score for a single deduplicated news article."""
+
     title: str
     url: str
     publisher: str
@@ -94,6 +96,8 @@ class ArticleSentiment(BaseModel):
 
 
 class SentimentSummary(BaseModel):
+    """Aggregate news sentiment summary and conflict flag across articles."""
+
     article_count: int
     overall_score: float
     overall_label: SentimentLabel
@@ -106,6 +110,7 @@ class SentimentSummary(BaseModel):
 
 
 def score_text_sentiment(text: str) -> tuple[float, SentimentLabel, list[str]]:
+    """Compute bounded [-1, 1] polarity score with local negation handling."""
     tokens = re.findall(r"[a-z]+", text.lower())
     if not tokens:
         return 0.0, "neutral", []
@@ -141,6 +146,7 @@ def analyze_news_sentiment(
     articles: list[NewsArticleRecord],
     evidence_map: dict[str, str] | None = None,
 ) -> SentimentSummary:
+    """Aggregate article-level sentiment scores and link each article to its `EV_xxx` ID."""
     scored: list[ArticleSentiment] = []
     pos = neu = neg = 0
 
@@ -192,6 +198,8 @@ def analyze_news_sentiment(
 
 
 class FilingSentimentItem(BaseModel):
+    """Sentiment result for an individual NSE filing or corporate disclosure."""
+
     title: str
     source_type: str
     score: float
@@ -201,6 +209,8 @@ class FilingSentimentItem(BaseModel):
 
 
 class MultiSourceSentimentSummary(BaseModel):
+    """Combined news and official exchange filing sentiment summary."""
+
     news_score: float | None = None
     filing_score: float | None = None
     combined_score: float
@@ -238,6 +248,7 @@ def combine_multi_source_sentiment(
     filing_score: float | None,
     filing_items: list[FilingSentimentItem],
 ) -> MultiSourceSentimentSummary:
+    """Combine news and filing sentiment scores using an auditable unweighted mean."""
     item_scores: list[float] = [a.score for a in news_summary.articles] + [f.score for f in filing_items]
     combined = round(sum(item_scores) / len(item_scores), 4) if item_scores else 0.0
     if combined >= 0.12:

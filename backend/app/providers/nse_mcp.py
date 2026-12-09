@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import time
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -25,6 +24,7 @@ from app.services.freshness import (
     evaluate_quote_freshness,
     parse_nse_timestamp,
 )
+from app.services.ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -41,23 +41,13 @@ class NSEMarketDataProvider(MarketDataProvider):
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self._ttl_cache: dict[str, tuple[float, Any]] = {}
+        self._ttl_cache = TTLCache(max_entries=256, default_stale_sec=600.0)
 
     def _cache_get(self, key: str, ttl_sec: float) -> Any | None:
-        entry = self._ttl_cache.get(key)
-        if entry and (time.monotonic() - entry[0]) <= ttl_sec:
-            return entry[1]
-        return None
+        return self._ttl_cache.get(key, ttl_sec)
 
     def _cache_set(self, key: str, value: Any) -> Any:
-        if len(self._ttl_cache) >= 256:
-            now = time.monotonic()
-            for k in [k for k, (ts, _) in self._ttl_cache.items() if now - ts > 600.0]:
-                self._ttl_cache.pop(k, None)
-            while len(self._ttl_cache) >= 256:
-                self._ttl_cache.pop(next(iter(self._ttl_cache)))
-        self._ttl_cache[key] = (time.monotonic(), value)
-        return value
+        return self._ttl_cache.set(key, value)
 
     async def _call_mcp_tool(self, server_url: str, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         payload = {
@@ -144,6 +134,7 @@ class NSEMarketDataProvider(MarketDataProvider):
         return self._cache_set(cache_key, resolved) if resolved else []
 
     async def search_company(self, query: str) -> list[CompanySearchResult]:
+        """Search NSE symbols and company names dynamically via NSE MCP."""
         clean_q = query.strip()
         if not clean_q:
             return []
@@ -234,6 +225,7 @@ class NSEMarketDataProvider(MarketDataProvider):
         return sorted_results[:15]
 
     async def get_company_profile(self, symbol: str) -> CompanyProfile | None:
+        """Resolve company metadata, series, and sector/industry classification."""
         sym = symbol.strip().upper()
         if not sym:
             return None
@@ -262,6 +254,7 @@ class NSEMarketDataProvider(MarketDataProvider):
         )
 
     async def get_quote(self, symbol: str) -> MarketQuote:
+        """Fetch near-real-time NSE quote with explicit staleness evaluation."""
         sym = symbol.strip().upper()
         fetched_at = datetime.now(timezone.utc)
         try:
@@ -342,6 +335,7 @@ class NSEMarketDataProvider(MarketDataProvider):
             )
 
     async def get_history(self, symbol: str, months: int = 6, end_date: str = "") -> HistoricalSeries:
+        """Fetch paginated daily OHLCV history up to 24 months and clean chronologically."""
         sym = symbol.strip().upper()
         fetched_at = datetime.now(timezone.utc)
         bounded_months = max(1, min(months, 24))
@@ -422,6 +416,7 @@ class NSEMarketDataProvider(MarketDataProvider):
             )
 
     async def get_index_history(self, index_name: str = "NIFTY 50", months: int = 18) -> list[dict[str, Any]]:
+        """Fetch cached 18-month benchmark index close history from NSE Bhavcopy MCP."""
         cache_key = f"idx_hist:{index_name}:{months}"
         cached = self._cache_get(cache_key, ttl_sec=600.0)
         if cached is not None:
@@ -455,6 +450,7 @@ class NSEMarketDataProvider(MarketDataProvider):
         return out
 
     async def get_index_data(self, index_name: str = "NIFTY 50") -> IndexQuote | None:
+        """Fetch latest quote and intraday range for a single NSE index."""
         fetched_at = datetime.now(timezone.utc)
         try:
             payload = await self._call_mcp_tool(
@@ -496,6 +492,7 @@ class NSEMarketDataProvider(MarketDataProvider):
             return None
 
     async def get_indices(self, group: str = "broad") -> list[IndexQuote]:
+        """List latest values for a group of NSE benchmark indices."""
         fetched_at = datetime.now(timezone.utc)
         try:
             payload = await self._call_mcp_tool(
@@ -539,6 +536,7 @@ class NSEMarketDataProvider(MarketDataProvider):
             return []
 
     async def get_corporate_actions(self, symbol: str) -> list[CorporateAction]:
+        """Fetch corporate actions (splits, bonuses, dividends) from NSE Bhavcopy MCP."""
         sym = symbol.strip().upper()
         try:
             payload = await self._call_mcp_tool(
@@ -560,6 +558,7 @@ class NSEMarketDataProvider(MarketDataProvider):
             return []
 
     async def get_market_breadth(self) -> MarketBreadth | None:
+        """Fetch advance/decline breadth metrics across NSE equities."""
         fetched_at = datetime.now(timezone.utc)
         try:
             payload = await self._call_mcp_tool(
@@ -584,6 +583,7 @@ class NSEMarketDataProvider(MarketDataProvider):
             return None
 
     async def get_top_movers(self) -> tuple[list[MarketMover], list[MarketMover], datetime | None]:
+        """Fetch intraday top NIFTY gainers and losers concurrently."""
         try:
             g_res, l_res = await asyncio.gather(
                 self._call_mcp_tool(self.settings.nse_cmmkt_mcp_url, "cm_get_live_gainers", {}),

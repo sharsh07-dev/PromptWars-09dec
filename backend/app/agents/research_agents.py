@@ -1,3 +1,4 @@
+import json
 import time
 from typing import Any
 
@@ -58,8 +59,6 @@ def _pick_metric_from_claims(brief: EvidenceBrief, keyword: str) -> dict[str, An
 
 def _build_compact_llm_brief(brief: EvidenceBrief) -> str:
     """Serialize a token-bounded EvidenceBrief so Groq/Gemini failover never hits HTTP 413 payload limits."""
-    import json
-
     sent = (brief.news_sentiment or {}).get("sentiment") or {}
     compact = {
         "run_id": brief.run_id,
@@ -191,8 +190,6 @@ class MultiAgentResearcher:
         quant: AgentReport,
     ) -> JudgeDecision:
         """Synthesize Bull, Bear, and Quant reports into a balanced Consensus Judge decision."""
-        import json
-
         t0 = time.perf_counter()
         compact_report = lambda rep: {
             "summary": rep.summary[:260],

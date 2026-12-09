@@ -10,10 +10,17 @@ from app.agents.schemas import (
     JudgeDecision,
     MultiAgentDebateResult,
 )
-from app.services.evidence_engine import ClaimCandidate, ClaimValidator, EvidenceRecordDTO
+from app.services.evidence_engine import (
+    ClaimCandidate,
+    ClaimValidator,
+    EvidenceRecordDTO,
+    _flatten_numeric_values,
+)
 
 
 class ResearchState(TypedDict, total=False):
+    """Shared state dictionary passed across LangGraph research debate nodes."""
+
     run_id: str
     symbol: str
     brief: EvidenceBrief
@@ -26,6 +33,7 @@ class ResearchState(TypedDict, total=False):
 
 
 def build_evidence_dto_map(evidence_records: list[dict[str, Any]]) -> dict[str, EvidenceRecordDTO]:
+    """Index serialized evidence records by their `EV_xxx` evidence code."""
     mapping: dict[str, EvidenceRecordDTO] = {}
     for ev in evidence_records:
         code = ev.get("evidence_code")
@@ -54,8 +62,6 @@ def _collect_brief_grounded_numbers(brief: EvidenceBrief | None) -> list[float]:
     """Collect deterministic numerical metrics/counts present in the verified EvidenceBrief package."""
     if brief is None:
         return []
-    from app.services.evidence_engine import _flatten_numeric_values
-
     vals: list[float] = []
     vals.extend(_flatten_numeric_values(brief.market_summary))
     vals.extend(_flatten_numeric_values(brief.fundamentals))
@@ -122,16 +128,18 @@ def apply_claim_validation_gate(
     return bull, bear, quant, judge, summary
 
 
-def create_research_debate_graph(researcher: MultiAgentResearcher | None = None):
+def create_research_debate_graph(researcher: MultiAgentResearcher | None = None) -> Any:
     """Build LangGraph state machine with parallel Bull/Bear/Quant execution + Judge + Validation Gate."""
     agent_runner = researcher or MultiAgentResearcher()
 
     async def prepare_brief(state: ResearchState) -> dict[str, Any]:
+        """Build `EV_xxx` lookup table from the input EvidenceBrief."""
         brief = state["brief"]
         ev_map = build_evidence_dto_map(brief.evidence_records)
         return {"evidence_by_code": ev_map}
 
     async def bull_node(state: ResearchState) -> dict[str, Any]:
+        """Execute Bull/Growth analyst concurrently with fault isolation."""
         try:
             rep = await agent_runner.run_bull(state["brief"])
         except Exception as exc:
@@ -146,6 +154,7 @@ def create_research_debate_graph(researcher: MultiAgentResearcher | None = None)
         return {"bull_analysis": rep}
 
     async def bear_node(state: ResearchState) -> dict[str, Any]:
+        """Execute Bear/Risk analyst concurrently with fault isolation."""
         try:
             rep = await agent_runner.run_bear(state["brief"])
         except Exception as exc:
@@ -160,6 +169,7 @@ def create_research_debate_graph(researcher: MultiAgentResearcher | None = None)
         return {"bear_analysis": rep}
 
     async def quant_node(state: ResearchState) -> dict[str, Any]:
+        """Execute Quantitative/Macro analyst concurrently with fault isolation."""
         try:
             rep = await agent_runner.run_quant(state["brief"])
         except Exception as exc:
@@ -174,6 +184,7 @@ def create_research_debate_graph(researcher: MultiAgentResearcher | None = None)
         return {"quant_analysis": rep}
 
     async def judge_node(state: ResearchState) -> dict[str, Any]:
+        """Synthesize Judge thesis and record any degraded analyst roles."""
         decision = await agent_runner.run_judge(
             state["brief"],
             state["bull_analysis"],
@@ -190,6 +201,7 @@ def create_research_debate_graph(researcher: MultiAgentResearcher | None = None)
         return {"judge_decision": decision}
 
     async def claim_validation_gate(state: ResearchState) -> dict[str, Any]:
+        """Run deterministic citation grounding gate on all agent arguments."""
         bull, bear, quant, judge, gate_summary = apply_claim_validation_gate(
             bull=state["bull_analysis"],
             bear=state["bear_analysis"],
@@ -226,6 +238,7 @@ def create_research_debate_graph(researcher: MultiAgentResearcher | None = None)
 
 
 def state_to_debate_result(state: ResearchState) -> MultiAgentDebateResult:
+    """Convert final LangGraph state into an API-ready `MultiAgentDebateResult`."""
     return MultiAgentDebateResult(
         run_id=state["run_id"],
         symbol=state["symbol"],

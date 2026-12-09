@@ -63,6 +63,7 @@ class MarketService:
         return company
 
     async def search_companies(self, db: AsyncSession, query: str) -> list[CompanySearchResult]:
+        """Search listed companies dynamically via provider and cache resolved company records."""
         results = await self.provider.search_company(query)
         for item in results[:10]:
             await self._upsert_company(
@@ -78,6 +79,7 @@ class MarketService:
         return results
 
     async def get_quote(self, db: AsyncSession, symbol: str) -> MarketQuote:
+        """Fetch latest market quote for `symbol`, persisting an observation or failure audit log."""
         sym = symbol.strip().upper()
         quote = await self.provider.get_quote(sym)
 
@@ -129,6 +131,7 @@ class MarketService:
         return quote
 
     async def get_history(self, db: AsyncSession, symbol: str, months: int = 6) -> HistoricalSeries:
+        """Fetch historical OHLCV series and upsert daily bars into PostgreSQL."""
         sym = symbol.strip().upper()
         series = await self.provider.get_history(sym, months=months)
         if series.data_status == "unavailable" or not series.candles:
@@ -187,6 +190,7 @@ class MarketService:
         return series
 
     async def get_company_detail(self, db: AsyncSession, symbol: str) -> dict[str, Any] | None:
+        """Fetch profile, quote, and corporate actions concurrently for `symbol`."""
         sym = symbol.strip().upper()
         # Run profile/quote and corporate actions concurrently
         profile_coro = (
@@ -244,6 +248,7 @@ class MarketService:
         }
 
     async def get_indices(self) -> list[IndexQuote]:
+        """Retrieve broad NSE benchmark index quotes concurrently."""
         nifty50_coro = self.provider.get_index_data("NIFTY 50")
         nifty_bank_coro = self.provider.get_index_data("NIFTY BANK")
         broad_coro = (
@@ -260,6 +265,7 @@ class MarketService:
         return list(by_name.values())
 
     async def get_market_overview(self) -> dict[str, Any]:
+        """Aggregate benchmark indices, advance/decline breadth, and top movers."""
         indices_coro = self.get_indices()
         breadth_coro = self.provider.get_market_breadth()
         movers_coro = (

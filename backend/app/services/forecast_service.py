@@ -18,41 +18,21 @@ class ForecastService:
     """Commits immutable calibrated forecasts and evaluates matured outcomes."""
 
     def __init__(self, market_provider: NSEMarketDataProvider | None = None) -> None:
+        """Initialize the forecast service with an optional market data provider."""
         self.market_provider = market_provider or NSEMarketDataProvider()
 
-    async def commit_forecast(
+    async def _persist_forecast_evidence(
         self,
         db: AsyncSession,
         *,
-        symbol: str,
-        run_id: uuid.UUID | None = None,
-        supporting_evidence: list[str] | None = None,
+        sym: str,
+        company_id: uuid.UUID | None,
+        run_id: uuid.UUID | None,
+        stock_candles_count: int,
+        index_rows_count: int,
+        comp: ForecastComputationResult,
     ) -> dict[str, Any]:
-        sym = symbol.strip().upper()
-
-        # Fetch 18 months of stock + NIFTY 50 daily history concurrently
-        stock_hist, index_rows = await asyncio.gather(
-            self.market_provider.get_history(sym, months=18),
-            self.market_provider.get_index_history("NIFTY 50", months=18),
-        )
-
-        comp_res = await db.execute(select(Company).where(Company.symbol == sym))
-        company = comp_res.scalar_one_or_none()
-
-        ev_ids = list(supporting_evidence or [])
-        if run_id and not ev_ids:
-            run_res = await db.execute(select(ResearchRun).where(ResearchRun.id == run_id))
-            run_row = run_res.scalar_one_or_none()
-            if run_row and run_row.judge_decision_json:
-                ev_ids = (run_row.judge_decision_json.get("judge") or {}).get("evidence_ids") or []
-
-        comp: ForecastComputationResult = compute_walkforward_forecast(
-            symbol=sym,
-            stock_candles=stock_hist.candles,
-            index_rows=index_rows,
-        )
-
-        # Persist SHA-256 hashed Document + EvidenceChunk passage for the 18M NSE MCP price/index dataset used by this forecast
+        """Persist SHA-256 hashed NSE MCP dataset evidence for an immutable forecast."""
         retrieved_at = datetime.now(timezone.utc)
         src_res = await db.execute(
             select(Source).where(
@@ -78,8 +58,8 @@ class ForecastService:
             "base_trade_date": comp.base_trade_date.isoformat() if comp.base_trade_date else None,
             "base_stock_close": comp.base_stock_close,
             "base_benchmark_close": comp.base_benchmark_close,
-            "stock_candles_count": len(stock_hist.candles),
-            "index_rows_count": len(index_rows),
+            "stock_candles_count": stock_candles_count,
+            "index_rows_count": index_rows_count,
             "features": comp.features,
         }
         doc_hash = hashlib.sha256(json.dumps(series_payload, sort_keys=True, default=str).encode()).hexdigest()
@@ -88,13 +68,13 @@ class ForecastService:
         wf_sample = comp.walkforward_metrics.sample_count if comp.walkforward_metrics else 0
         wf_brier = comp.walkforward_metrics.brier_score if comp.walkforward_metrics else None
         passage = (
-            f"NSE Bhavcopy MCP aligned {len(stock_hist.candles)} {sym} trading sessions and {len(index_rows)} "
+            f"NSE Bhavcopy MCP aligned {stock_candles_count} {sym} trading sessions and {index_rows_count} "
             f"{comp.benchmark} sessions up to {comp.base_trade_date} (Base Close ₹{comp.base_stock_close}, "
             f"{comp.benchmark} {comp.base_benchmark_close}). Walk-forward n={wf_sample}, Brier={wf_brier}."
         )
 
         f_doc = Document(
-            company_id=company.id if company else None,
+            company_id=company_id,
             source_id=src.id,
             run_id=run_id,
             symbol=sym,
@@ -129,8 +109,7 @@ class ForecastService:
         db.add(f_chunk)
         await db.flush()
 
-        all_ev_ids = list(dict.fromkeys([f_ev_code, *ev_ids]))[:12]
-        base_citation = {
+        return {
             "evidence_code": f_ev_code,
             "document_id": str(f_doc.id),
             "document_title": doc_title,
@@ -143,6 +122,44 @@ class ForecastService:
             "retrieved_at": retrieved_at.isoformat(),
         }
 
+    async def commit_forecast(
+        self,
+        db: AsyncSession,
+        *,
+        symbol: str,
+        run_id: uuid.UUID | None = None,
+        supporting_evidence: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Compute, cite, and persist an immutable walk-forward probabilistic forecast."""
+        sym = symbol.strip().upper()
+        stock_hist, index_rows = await asyncio.gather(
+            self.market_provider.get_history(sym, months=18),
+            self.market_provider.get_index_history("NIFTY 50", months=18),
+        )
+
+        company = (await db.execute(select(Company).where(Company.symbol == sym))).scalar_one_or_none()
+        ev_ids = list(supporting_evidence or [])
+        if run_id and not ev_ids:
+            run_row = (await db.execute(select(ResearchRun).where(ResearchRun.id == run_id))).scalar_one_or_none()
+            if run_row and run_row.judge_decision_json:
+                ev_ids = (run_row.judge_decision_json.get("judge") or {}).get("evidence_ids") or []
+
+        comp = compute_walkforward_forecast(
+            symbol=sym,
+            stock_candles=stock_hist.candles,
+            index_rows=index_rows,
+        )
+        base_citation = await self._persist_forecast_evidence(
+            db,
+            sym=sym,
+            company_id=company.id if company else None,
+            run_id=run_id,
+            stock_candles_count=len(stock_hist.candles),
+            index_rows_count=len(index_rows),
+            comp=comp,
+        )
+
+        all_ev_ids = list(dict.fromkeys([base_citation["evidence_code"], *ev_ids]))[:12]
         row = Forecast(
             run_id=run_id,
             company_id=company.id if company else None,
@@ -227,6 +244,7 @@ class ForecastService:
         }
 
     async def list_forecasts(self, db: AsyncSession, symbol: str | None = None) -> list[dict[str, Any]]:
+        """List recent probabilistic forecasts, optionally filtered by NSE symbol."""
         stmt = select(Forecast).order_by(Forecast.created_at.desc()).limit(50)
         if symbol:
             stmt = stmt.where(Forecast.symbol == symbol.strip().upper())
@@ -234,11 +252,13 @@ class ForecastService:
         return [self._serialize_forecast(f) for f in res.scalars().all()]
 
     async def get_forecast(self, db: AsyncSession, forecast_id: uuid.UUID) -> dict[str, Any] | None:
+        """Fetch a persisted forecast record by UUID."""
         res = await db.execute(select(Forecast).where(Forecast.id == forecast_id))
         f = res.scalar_one_or_none()
         return self._serialize_forecast(f) if f else None
 
     async def get_performance(self, db: AsyncSession) -> dict[str, Any]:
+        """Compute aggregate realized and walk-forward Brier/accuracy metrics."""
         res = await db.execute(select(Forecast).order_by(Forecast.created_at.desc()))
         all_rows = res.scalars().all()
         resolved = [

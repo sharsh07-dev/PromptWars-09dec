@@ -577,7 +577,9 @@ export async function discoverNews(symbol, companyName) {
           let domain = "news.google.com";
           try {
             domain = new URL(x.sourceUrl || x.link).hostname.toLowerCase();
-          } catch {}
+          } catch {
+            domain = "unknown";
+          }
           return {
             title: cleanTitle,
             url: x.link,

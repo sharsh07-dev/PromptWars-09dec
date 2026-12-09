@@ -41,6 +41,7 @@ class ProviderIndependentLLMAdapter:
         return None
 
     def provider_chain(self) -> list[str]:
+        """Return ordered list of configured cloud LLM providers for automatic fallback."""
         pref = (self.settings.llm_provider or "auto").lower().strip()
         if pref == "deterministic":
             return []
@@ -72,10 +73,12 @@ class ProviderIndependentLLMAdapter:
         return [p for p in preferred_order if p in available]
 
     def active_provider(self) -> str:
+        """Return primary configured LLM provider name or `'deterministic'` when none are set."""
         chain = self.provider_chain()
         return chain[0] if chain else "deterministic"
 
     def model_label(self) -> str:
+        """Return `<provider>:<model>` label for the most recently active LLM engine."""
         if self.last_used_provider and self.last_used_model:
             return f"{self.last_used_provider}:{self.last_used_model}"
         prov = self.active_provider()

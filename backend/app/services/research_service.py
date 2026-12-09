@@ -592,7 +592,7 @@ class ResearchService:
         await db.commit()
         return await self.get_research_run(db, run.id)
 
-    def _build_claim_candidates(
+    def _build_price_and_technical_claims(
         self,
         *,
         sym: str,
@@ -600,8 +600,139 @@ class ResearchService:
         quote_data: dict[str, Any],
         quote_ev_code: str | None,
         technicals: PriceTechnicals,
+    ) -> list[ClaimCandidate]:
+        """Build quote and moving-average claim candidates from live/historical price evidence."""
+        claims: list[ClaimCandidate] = []
+        if not (quote_ev_code and quote_data.get("last_price") is not None):
+            return claims
+
+        last_price = float(quote_data["last_price"])
+        claims.append(
+            ClaimCandidate(
+                claim_text=f"{company_name} ({sym}) latest NSE price is ₹{last_price:,.2f} ({quote_data.get('percent_change')}% vs previous close).",
+                claim_type="factual",
+                evidence_ids=[quote_ev_code],
+                units="INR",
+                expected_assertions={"last_price": last_price},
+            )
+        )
+        if technicals.sma_20 and technicals.sma_20 > 0:
+            pct_vs_sma20 = round(((last_price - technicals.sma_20) / technicals.sma_20) * 100.0, 4)
+            claims.append(
+                ClaimCandidate(
+                    claim_text=f"{sym} trades {pct_vs_sma20:+.2f}% relative to its 20-day simple moving average (₹{technicals.sma_20:,.2f}).",
+                    claim_type="derived",
+                    evidence_ids=[quote_ev_code],
+                    formula="(last_price - sma_20) / sma_20 * 100",
+                    formula_op="pct_change",
+                    inputs_json={"current": last_price, "previous": technicals.sma_20},
+                    computed_value=pct_vs_sma20,
+                    units="%",
+                )
+            )
+        return claims
+
+    def _build_fundamental_claims(
+        self,
+        *,
+        sym: str,
         fundamentals: FundamentalsPackage,
         fund_ev_by_period: dict[str, str],
+    ) -> list[ClaimCandidate]:
+        """Build factual and derived ratio claims from quarterly fundamental statements."""
+        claims: list[ClaimCandidate] = []
+        rows = fundamentals.quarterly_rows
+        if not rows:
+            return claims
+
+        latest = rows[0]
+        ev_latest = fund_ev_by_period.get(latest.period_end)
+        if not ev_latest:
+            return claims
+
+        if latest.revenue is not None:
+            claims.append(
+                ClaimCandidate(
+                    claim_text=f"For quarter ended {latest.period_end}, {sym} reported revenue of {latest.revenue:,.0f} {fundamentals.currency}.",
+                    claim_type="factual",
+                    evidence_ids=[ev_latest],
+                    units=fundamentals.currency,
+                    reporting_period=latest.period_end,
+                    expected_assertions={"revenue": latest.revenue},
+                )
+            )
+            if latest.operating_income is not None and latest.revenue > 0:
+                op_margin = round((latest.operating_income / latest.revenue) * 100.0, 4)
+                claims.append(
+                    ClaimCandidate(
+                        claim_text=f"Operating profit margin for {latest.period_end} was {op_margin:.2f}%.",
+                        claim_type="derived",
+                        evidence_ids=[ev_latest],
+                        formula="(operating_income / revenue) * 100",
+                        formula_op="ratio_pct",
+                        inputs_json={"numerator": latest.operating_income, "denominator": latest.revenue},
+                        computed_value=op_margin,
+                        units="%",
+                        reporting_period=latest.period_end,
+                    )
+                )
+            if latest.net_income is not None and latest.revenue > 0:
+                net_margin = round((latest.net_income / latest.revenue) * 100.0, 4)
+                claims.append(
+                    ClaimCandidate(
+                        claim_text=f"Net profit margin for {latest.period_end} was {net_margin:.2f}%.",
+                        claim_type="derived",
+                        evidence_ids=[ev_latest],
+                        formula="(net_income / revenue) * 100",
+                        formula_op="ratio_pct",
+                        inputs_json={"numerator": latest.net_income, "denominator": latest.revenue},
+                        computed_value=net_margin,
+                        units="%",
+                        reporting_period=latest.period_end,
+                    )
+                )
+
+        if latest.total_debt is not None and latest.stockholders_equity and latest.stockholders_equity > 0:
+            d_to_e = round(latest.total_debt / latest.stockholders_equity, 4)
+            claims.append(
+                ClaimCandidate(
+                    claim_text=f"Debt-to-Equity ratio as of {latest.period_end} stood at {d_to_e:.2f}x.",
+                    claim_type="derived",
+                    evidence_ids=[ev_latest],
+                    formula="total_debt / stockholders_equity",
+                    formula_op="ratio",
+                    inputs_json={"numerator": latest.total_debt, "denominator": latest.stockholders_equity},
+                    computed_value=d_to_e,
+                    units="x",
+                    reporting_period=latest.period_end,
+                )
+            )
+
+        if latest.revenue is not None and len(rows) >= 2:
+            comp = rows[4] if len(rows) >= 5 and rows[4].revenue else rows[1]
+            comp_label = "YoY" if len(rows) >= 5 and comp is rows[4] else "QoQ"
+            ev_comp = fund_ev_by_period.get(comp.period_end)
+            if ev_comp and comp.revenue and comp.revenue > 0:
+                rev_growth = round(((latest.revenue - comp.revenue) / abs(comp.revenue)) * 100.0, 4)
+                claims.append(
+                    ClaimCandidate(
+                        claim_text=f"{comp_label} revenue change from {comp.period_end} to {latest.period_end} was {rev_growth:+.2f}%.",
+                        claim_type="derived",
+                        evidence_ids=[ev_latest, ev_comp],
+                        formula="(current_revenue - prior_revenue) / prior_revenue * 100",
+                        formula_op="pct_change",
+                        inputs_json={"current": latest.revenue, "previous": comp.revenue},
+                        computed_value=rev_growth,
+                        units="%",
+                        reporting_period=f"{comp.period_end} -> {latest.period_end}",
+                    )
+                )
+        return claims
+
+    def _build_disclosure_and_sentiment_claims(
+        self,
+        *,
+        sym: str,
         annual_ev_codes: list[str],
         filing_ev_codes: list[str],
         corp_actions_count: int,
@@ -610,125 +741,9 @@ class ResearchService:
         multi_sentiment: MultiSourceSentimentSummary,
         news_ev_codes: list[str],
     ) -> list[ClaimCandidate]:
+        """Build exchange disclosure coverage and aggregated news/filing sentiment claims."""
         claims: list[ClaimCandidate] = []
-
-        # 1. Price & Technical factual + derived claims
-        if quote_ev_code and quote_data.get("last_price") is not None:
-            last_price = float(quote_data["last_price"])
-            claims.append(
-                ClaimCandidate(
-                    claim_text=f"{company_name} ({sym}) latest NSE price is ₹{last_price:,.2f} ({quote_data.get('percent_change')}% vs previous close).",
-                    claim_type="factual",
-                    evidence_ids=[quote_ev_code],
-                    units="INR",
-                    expected_assertions={"last_price": last_price},
-                )
-            )
-
-            if technicals.sma_20 and technicals.sma_20 > 0:
-                pct_vs_sma20 = round(((last_price - technicals.sma_20) / technicals.sma_20) * 100.0, 4)
-                claims.append(
-                    ClaimCandidate(
-                        claim_text=f"{sym} trades {pct_vs_sma20:+.2f}% relative to its 20-day simple moving average (₹{technicals.sma_20:,.2f}).",
-                        claim_type="derived",
-                        evidence_ids=[quote_ev_code],
-                        formula="(last_price - sma_20) / sma_20 * 100",
-                        formula_op="pct_change",
-                        inputs_json={"current": last_price, "previous": technicals.sma_20},
-                        computed_value=pct_vs_sma20,
-                        units="%",
-                    )
-                )
-
-        # 2. Fundamentals factual + derived claims (YoY / QoQ Revenue growth, Operating Margin, Net Margin, Debt/Equity)
-        rows = fundamentals.quarterly_rows
-        if rows:
-            latest = rows[0]
-            ev_latest = fund_ev_by_period.get(latest.period_end)
-            if ev_latest and latest.revenue is not None:
-                claims.append(
-                    ClaimCandidate(
-                        claim_text=f"For quarter ended {latest.period_end}, {sym} reported revenue of {latest.revenue:,.0f} {fundamentals.currency}.",
-                        claim_type="factual",
-                        evidence_ids=[ev_latest],
-                        units=fundamentals.currency,
-                        reporting_period=latest.period_end,
-                        expected_assertions={"revenue": latest.revenue},
-                    )
-                )
-
-                if latest.operating_income is not None and latest.revenue > 0:
-                    op_margin = round((latest.operating_income / latest.revenue) * 100.0, 4)
-                    claims.append(
-                        ClaimCandidate(
-                            claim_text=f"Operating profit margin for {latest.period_end} was {op_margin:.2f}%.",
-                            claim_type="derived",
-                            evidence_ids=[ev_latest],
-                            formula="(operating_income / revenue) * 100",
-                            formula_op="ratio_pct",
-                            inputs_json={"numerator": latest.operating_income, "denominator": latest.revenue},
-                            computed_value=op_margin,
-                            units="%",
-                            reporting_period=latest.period_end,
-                        )
-                    )
-
-                if latest.net_income is not None and latest.revenue > 0:
-                    net_margin = round((latest.net_income / latest.revenue) * 100.0, 4)
-                    claims.append(
-                        ClaimCandidate(
-                            claim_text=f"Net profit margin for {latest.period_end} was {net_margin:.2f}%.",
-                            claim_type="derived",
-                            evidence_ids=[ev_latest],
-                            formula="(net_income / revenue) * 100",
-                            formula_op="ratio_pct",
-                            inputs_json={"numerator": latest.net_income, "denominator": latest.revenue},
-                            computed_value=net_margin,
-                            units="%",
-                            reporting_period=latest.period_end,
-                        )
-                    )
-
-            if ev_latest and latest.total_debt is not None and latest.stockholders_equity and latest.stockholders_equity > 0:
-                d_to_e = round(latest.total_debt / latest.stockholders_equity, 4)
-                claims.append(
-                    ClaimCandidate(
-                        claim_text=f"Debt-to-Equity ratio as of {latest.period_end} stood at {d_to_e:.2f}x.",
-                        claim_type="derived",
-                        evidence_ids=[ev_latest],
-                        formula="total_debt / stockholders_equity",
-                        formula_op="ratio",
-                        inputs_json={"numerator": latest.total_debt, "denominator": latest.stockholders_equity},
-                        computed_value=d_to_e,
-                        units="x",
-                        reporting_period=latest.period_end,
-                    )
-                )
-
-            # YoY (4 quarters prior) or QoQ (1 quarter prior) comparison
-            if ev_latest and latest.revenue is not None and len(rows) >= 2:
-                comp = rows[4] if len(rows) >= 5 and rows[4].revenue else rows[1]
-                comp_label = "YoY" if len(rows) >= 5 and comp is rows[4] else "QoQ"
-                ev_comp = fund_ev_by_period.get(comp.period_end)
-                if ev_comp and comp.revenue and comp.revenue > 0:
-                    rev_growth = round(((latest.revenue - comp.revenue) / abs(comp.revenue)) * 100.0, 4)
-                    claims.append(
-                        ClaimCandidate(
-                            claim_text=f"{comp_label} revenue change from {comp.period_end} to {latest.period_end} was {rev_growth:+.2f}%.",
-                            claim_type="derived",
-                            evidence_ids=[ev_latest, ev_comp],
-                            formula="(current_revenue - prior_revenue) / prior_revenue * 100",
-                            formula_op="pct_change",
-                            inputs_json={"current": latest.revenue, "previous": comp.revenue},
-                            computed_value=rev_growth,
-                            units="%",
-                            reporting_period=f"{comp.period_end} -> {latest.period_end}",
-                        )
-                    )
-
-        # 3. Official Exchange Filings & Corporate Disclosures factual claim
         if filing_ev_codes or annual_ev_codes:
-            all_disclosure_ev = [*filing_ev_codes[:3], *annual_ev_codes[:2]]
             claims.append(
                 ClaimCandidate(
                     claim_text=(
@@ -736,11 +751,10 @@ class ResearchService:
                         f"and {len(annual_ev_codes)} annual financial statement period(s) for {sym}."
                     ),
                     claim_type="factual",
-                    evidence_ids=all_disclosure_ev,
+                    evidence_ids=[*filing_ev_codes[:3], *annual_ev_codes[:2]],
                 )
             )
 
-        # 4. News & Multi-Source Sentiment derived claims
         if sentiment_summary.article_count > 0 and news_ev_codes:
             scores = [a.score for a in sentiment_summary.articles]
             claims.append(
@@ -784,10 +798,54 @@ class ResearchService:
                         units="sentiment_score",
                     )
                 )
-
         return claims
 
+    def _build_claim_candidates(
+        self,
+        *,
+        sym: str,
+        company_name: str,
+        quote_data: dict[str, Any],
+        quote_ev_code: str | None,
+        technicals: PriceTechnicals,
+        fundamentals: FundamentalsPackage,
+        fund_ev_by_period: dict[str, str],
+        annual_ev_codes: list[str],
+        filing_ev_codes: list[str],
+        corp_actions_count: int,
+        pdf_filings_count: int,
+        sentiment_summary: SentimentSummary,
+        multi_sentiment: MultiSourceSentimentSummary,
+        news_ev_codes: list[str],
+    ) -> list[ClaimCandidate]:
+        """Assemble all candidate claims across price, fundamentals, disclosures, and sentiment."""
+        return [
+            *self._build_price_and_technical_claims(
+                sym=sym,
+                company_name=company_name,
+                quote_data=quote_data,
+                quote_ev_code=quote_ev_code,
+                technicals=technicals,
+            ),
+            *self._build_fundamental_claims(
+                sym=sym,
+                fundamentals=fundamentals,
+                fund_ev_by_period=fund_ev_by_period,
+            ),
+            *self._build_disclosure_and_sentiment_claims(
+                sym=sym,
+                annual_ev_codes=annual_ev_codes,
+                filing_ev_codes=filing_ev_codes,
+                corp_actions_count=corp_actions_count,
+                pdf_filings_count=pdf_filings_count,
+                sentiment_summary=sentiment_summary,
+                multi_sentiment=multi_sentiment,
+                news_ev_codes=news_ev_codes,
+            ),
+        ]
+
     async def get_research_run(self, db: AsyncSession, run_id: uuid.UUID) -> dict[str, Any] | None:
+        """Load a complete persisted research run with evidence citations and beginner summary."""
         res = await db.execute(select(ResearchRun).where(ResearchRun.id == run_id))
         run = res.scalar_one_or_none()
         if run is None:
@@ -885,6 +943,7 @@ class ResearchService:
         return payload
 
     async def list_research_runs(self, db: AsyncSession, symbol: str | None = None) -> list[dict[str, Any]]:
+        """List the 20 most recent research runs optionally filtered by NSE symbol."""
         stmt = select(ResearchRun).order_by(ResearchRun.created_at.desc()).limit(20)
         if symbol:
             stmt = stmt.where(ResearchRun.symbol == symbol.strip().upper())
@@ -904,6 +963,7 @@ class ResearchService:
         ]
 
     async def search_run_evidence(self, db: AsyncSession, run_id: uuid.UUID, query: str) -> list[dict[str, Any]]:
+        """Rank a run's `EV_xxx` chunks by embedding cosine similarity plus exact lexical bonus."""
         q_emb = compute_text_embedding(query)
         ev_res = await db.execute(
             select(EvidenceChunk, Document)
@@ -938,6 +998,7 @@ class ResearchService:
         return [item for _, item in scored]
 
     async def get_evidence_detail(self, db: AsyncSession, evidence_id: uuid.UUID) -> dict[str, Any] | None:
+        """Fetch full provenance metadata and exact excerpt for a single `EvidenceChunk`."""
         res = await db.execute(
             select(EvidenceChunk, Document)
             .join(Document, EvidenceChunk.document_id == Document.id)

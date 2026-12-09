@@ -26,6 +26,7 @@ def compute_text_embedding(text: str, dims: int = 128) -> list[float]:
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Compute dot-product similarity between equal-length L2-normalized embeddings."""
     if not a or not b or len(a) != len(b):
         return 0.0
     return sum(x * y for x, y in zip(a, b))
@@ -47,6 +48,8 @@ class CitationLink(BaseModel):
 
 
 class EvidenceRecordDTO(BaseModel):
+    """Normalized source-backed evidence passage retrieved during research or shock evaluation."""
+
     evidence_code: str
     document_id: str | None = None
     source_type: str
@@ -63,6 +66,7 @@ class EvidenceRecordDTO(BaseModel):
     structured_data: dict[str, Any] = Field(default_factory=dict)
 
     def to_citation_link(self) -> CitationLink:
+        """Convert this evidence record into an immutable claim citation reference."""
         return CitationLink(
             evidence_code=self.evidence_code,
             document_id=self.document_id,
@@ -78,6 +82,8 @@ class EvidenceRecordDTO(BaseModel):
 
 
 class ClaimCandidate(BaseModel):
+    """Candidate factual, derived, or sentiment claim awaiting verification."""
+
     claim_text: str
     claim_type: Literal["factual", "derived", "sentiment"]
     evidence_ids: list[str]
@@ -93,6 +99,8 @@ class ClaimCandidate(BaseModel):
 
 
 class ValidatedClaimDTO(BaseModel):
+    """Claim paired with verification verdict, citations, and optional reproducibility metadata."""
+
     claim_text: str
     claim_type: Literal["factual", "derived", "sentiment"]
     evidence_ids: list[str]
@@ -108,6 +116,8 @@ class ValidatedClaimDTO(BaseModel):
 
 
 class ValidationSummary(BaseModel):
+    """Aggregate claim verification and hallucination-rejection summary for a run."""
+
     total_claims: int
     verified_count: int
     unverified_count: int
@@ -234,45 +244,146 @@ def _recompute_formula(op: str, inputs: dict[str, Any]) -> float | None:
 
 
 class ClaimValidator:
-    """Deterministic neat validator ensuring every claim and derived metric matches cited evidence."""
+    """Deterministic validator ensuring every claim and derived metric matches cited evidence."""
 
     @staticmethod
+    def _build_validated_claim(
+        candidate: ClaimCandidate,
+        status: VerificationStatus,
+        notes: str,
+        *,
+        citations: list[CitationLink] | None = None,
+        is_hallucination: bool = False,
+        include_formula: bool = True,
+    ) -> ValidatedClaimDTO:
+        """Build a standardized `ValidatedClaimDTO` preserving candidate provenance fields."""
+        return ValidatedClaimDTO(
+            claim_text=candidate.claim_text,
+            claim_type=candidate.claim_type,
+            evidence_ids=candidate.evidence_ids,
+            citations=citations or [],
+            formula=candidate.formula if include_formula else None,
+            inputs_json=candidate.inputs_json if include_formula else None,
+            computed_value=candidate.computed_value if include_formula else None,
+            units=candidate.units,
+            reporting_period=candidate.reporting_period,
+            verification_status=status,
+            is_hallucination=is_hallucination,
+            validation_notes=notes,
+        )
+
+    @classmethod
+    def _validate_derived_claim(
+        cls,
+        candidate: ClaimCandidate,
+        cited: list[EvidenceRecordDTO],
+        citations: list[CitationLink],
+    ) -> ValidatedClaimDTO:
+        """Verify formula, input values in cited records, and numeric reproducibility for derived claims."""
+        if (
+            not candidate.formula
+            or not candidate.formula_op
+            or candidate.inputs_json is None
+            or candidate.computed_value is None
+        ):
+            return cls._build_validated_claim(
+                candidate,
+                "UNVERIFIED",
+                "Unverified derived metric: missing formula, inputs, or computed value.",
+            )
+
+        input_nums = _flatten_numeric_values(candidate.inputs_json)
+        unmatched_inputs = [v for v in input_nums if not _value_present_in_evidence(v, cited)]
+        if unmatched_inputs:
+            return cls._build_validated_claim(
+                candidate,
+                "CONTRADICTED",
+                f"Contradicted: input value(s) {unmatched_inputs} not grounded in cited evidence {', '.join(candidate.evidence_ids)}.",
+            )
+
+        recomputed = _recompute_formula(candidate.formula_op, candidate.inputs_json)
+        if recomputed is None:
+            return cls._build_validated_claim(
+                candidate,
+                "UNVERIFIED",
+                "Unverified: formula could not be evaluated (e.g., zero denominator).",
+            )
+
+        if abs(recomputed - candidate.computed_value) > 0.05:
+            return cls._build_validated_claim(
+                candidate,
+                "CONTRADICTED",
+                f"Contradicted: claimed {candidate.computed_value} differs from recomputed {recomputed}.",
+            )
+
+        return cls._build_validated_claim(
+            candidate,
+            "VERIFIED",
+            f"Verified formula '{candidate.formula}' -> {recomputed} ({candidate.units or 'units'}) from {', '.join(candidate.evidence_ids)}.",
+            citations=citations,
+        )
+
+    @classmethod
+    def _validate_expected_assertions(
+        cls,
+        candidate: ClaimCandidate,
+        cited: list[EvidenceRecordDTO],
+        citations: list[CitationLink],
+    ) -> ValidatedClaimDTO | None:
+        """Check factual expected assertions against structured fields in cited evidence."""
+        for key, expected in candidate.expected_assertions.items():
+            matched = False
+            for ev in cited:
+                if key not in ev.structured_data:
+                    continue
+                actual = ev.structured_data[key]
+                if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
+                    tol = max(0.05, abs(float(actual)) * 1e-4)
+                    if abs(float(actual) - float(expected)) <= tol:
+                        matched = True
+                        break
+                    return cls._build_validated_claim(
+                        candidate,
+                        "CONTRADICTED",
+                        f"Contradicted: '{key}' claimed as {expected}, but source evidence records {actual}.",
+                        citations=citations,
+                        include_formula=False,
+                    )
+                if str(actual).lower() == str(expected).lower():
+                    matched = True
+                    break
+            if not matched:
+                return cls._build_validated_claim(
+                    candidate,
+                    "UNVERIFIED",
+                    f"Unverified: assertion '{key}={expected}' not confirmed in cited evidence.",
+                    citations=citations,
+                    include_formula=False,
+                )
+        return None
+
+    @classmethod
     def validate_claim(
+        cls,
         candidate: ClaimCandidate,
         evidence_by_code: dict[str, EvidenceRecordDTO],
     ) -> ValidatedClaimDTO:
-        # 1. Presence check — Unsourced = Hallucination
+        """Validate a single factual, derived, or sentiment claim against hashed evidence records."""
         if not candidate.evidence_ids:
-            return ValidatedClaimDTO(
-                claim_text=candidate.claim_text,
-                claim_type=candidate.claim_type,
-                evidence_ids=[],
-                citations=[],
-                formula=candidate.formula,
-                inputs_json=candidate.inputs_json,
-                computed_value=candidate.computed_value,
-                units=candidate.units,
-                reporting_period=candidate.reporting_period,
-                verification_status="HALLUCINATION",
+            return cls._build_validated_claim(
+                candidate,
+                "HALLUCINATION",
+                "Rejected (Hallucination): unsourced claim — no document or passage citation provided.",
                 is_hallucination=True,
-                validation_notes="Rejected (Hallucination): unsourced claim — no document or passage citation provided.",
             )
 
         missing = [eid for eid in candidate.evidence_ids if eid not in evidence_by_code]
         if missing:
-            return ValidatedClaimDTO(
-                claim_text=candidate.claim_text,
-                claim_type=candidate.claim_type,
-                evidence_ids=candidate.evidence_ids,
-                citations=[],
-                formula=candidate.formula,
-                inputs_json=candidate.inputs_json,
-                computed_value=candidate.computed_value,
-                units=candidate.units,
-                reporting_period=candidate.reporting_period,
-                verification_status="HALLUCINATION",
+            return cls._build_validated_claim(
+                candidate,
+                "HALLUCINATION",
+                f"Rejected (Hallucination): unknown evidence reference(s): {', '.join(missing)}.",
                 is_hallucination=True,
-                validation_notes=f"Rejected (Hallucination): unknown evidence reference(s): {', '.join(missing)}.",
             )
 
         cited = [evidence_by_code[eid] for eid in candidate.evidence_ids]
@@ -285,134 +396,21 @@ class ClaimValidator:
             or not ev.exact_excerpt.strip()
             for ev in cited
         ):
-            return ValidatedClaimDTO(
-                claim_text=candidate.claim_text,
-                claim_type=candidate.claim_type,
-                evidence_ids=candidate.evidence_ids,
+            return cls._build_validated_claim(
+                candidate,
+                "HALLUCINATION",
+                "Rejected (Hallucination): cited evidence lacks document title, URL, hash, timestamp, or passage excerpt.",
                 citations=citations,
-                formula=candidate.formula,
-                inputs_json=candidate.inputs_json,
-                computed_value=candidate.computed_value,
-                units=candidate.units,
-                reporting_period=candidate.reporting_period,
-                verification_status="HALLUCINATION",
                 is_hallucination=True,
-                validation_notes="Rejected (Hallucination): cited evidence lacks document title, URL, hash, timestamp, or passage excerpt.",
             )
 
-        # 2. Derived calculation verification
         if candidate.claim_type == "derived":
-            if not candidate.formula or not candidate.formula_op or candidate.inputs_json is None or candidate.computed_value is None:
-                return ValidatedClaimDTO(
-                    claim_text=candidate.claim_text,
-                    claim_type=candidate.claim_type,
-                    evidence_ids=candidate.evidence_ids,
-                    formula=candidate.formula,
-                    inputs_json=candidate.inputs_json,
-                    computed_value=candidate.computed_value,
-                    units=candidate.units,
-                    reporting_period=candidate.reporting_period,
-                    verification_status="UNVERIFIED",
-                    validation_notes="Unverified derived metric: missing formula, inputs, or computed value.",
-                )
+            return cls._validate_derived_claim(candidate, cited, citations)
 
-            # Verify every numeric input against cited evidence records
-            input_nums = _flatten_numeric_values(candidate.inputs_json)
-            unmatched_inputs = [v for v in input_nums if not _value_present_in_evidence(v, cited)]
-            if unmatched_inputs:
-                return ValidatedClaimDTO(
-                    claim_text=candidate.claim_text,
-                    claim_type=candidate.claim_type,
-                    evidence_ids=candidate.evidence_ids,
-                    formula=candidate.formula,
-                    inputs_json=candidate.inputs_json,
-                    computed_value=candidate.computed_value,
-                    units=candidate.units,
-                    reporting_period=candidate.reporting_period,
-                    verification_status="CONTRADICTED",
-                    validation_notes=f"Contradicted: input value(s) {unmatched_inputs} not grounded in cited evidence {', '.join(candidate.evidence_ids)}.",
-                )
+        assertion_failure = cls._validate_expected_assertions(candidate, cited, citations)
+        if assertion_failure is not None:
+            return assertion_failure
 
-            recomputed = _recompute_formula(candidate.formula_op, candidate.inputs_json)
-            if recomputed is None:
-                return ValidatedClaimDTO(
-                    claim_text=candidate.claim_text,
-                    claim_type=candidate.claim_type,
-                    evidence_ids=candidate.evidence_ids,
-                    formula=candidate.formula,
-                    inputs_json=candidate.inputs_json,
-                    computed_value=candidate.computed_value,
-                    units=candidate.units,
-                    reporting_period=candidate.reporting_period,
-                    verification_status="UNVERIFIED",
-                    validation_notes="Unverified: formula could not be evaluated (e.g., zero denominator).",
-                )
-
-            if abs(recomputed - candidate.computed_value) > 0.05:
-                return ValidatedClaimDTO(
-                    claim_text=candidate.claim_text,
-                    claim_type=candidate.claim_type,
-                    evidence_ids=candidate.evidence_ids,
-                    formula=candidate.formula,
-                    inputs_json=candidate.inputs_json,
-                    computed_value=candidate.computed_value,
-                    units=candidate.units,
-                    reporting_period=candidate.reporting_period,
-                    verification_status="CONTRADICTED",
-                    validation_notes=f"Contradicted: claimed {candidate.computed_value} differs from recomputed {recomputed}.",
-                )
-
-            return ValidatedClaimDTO(
-                claim_text=candidate.claim_text,
-                claim_type=candidate.claim_type,
-                evidence_ids=candidate.evidence_ids,
-                citations=citations,
-                formula=candidate.formula,
-                inputs_json=candidate.inputs_json,
-                computed_value=candidate.computed_value,
-                units=candidate.units,
-                reporting_period=candidate.reporting_period,
-                verification_status="VERIFIED",
-                validation_notes=f"Verified formula '{candidate.formula}' -> {recomputed} ({candidate.units or 'units'}) from {', '.join(candidate.evidence_ids)}.",
-            )
-
-        # 3. Factual & Sentiment assertions check
-        for key, expected in candidate.expected_assertions.items():
-            matched = False
-            for ev in cited:
-                if key in ev.structured_data:
-                    actual = ev.structured_data[key]
-                    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
-                        tol = max(0.05, abs(float(actual)) * 1e-4)
-                        if abs(float(actual) - float(expected)) <= tol:
-                            matched = True
-                            break
-                        return ValidatedClaimDTO(
-                            claim_text=candidate.claim_text,
-                            claim_type=candidate.claim_type,
-                            evidence_ids=candidate.evidence_ids,
-                            citations=citations,
-                            units=candidate.units,
-                            reporting_period=candidate.reporting_period,
-                            verification_status="CONTRADICTED",
-                            validation_notes=f"Contradicted: '{key}' claimed as {expected}, but source evidence records {actual}.",
-                        )
-                    elif str(actual).lower() == str(expected).lower():
-                        matched = True
-                        break
-            if not matched:
-                return ValidatedClaimDTO(
-                    claim_text=candidate.claim_text,
-                    claim_type=candidate.claim_type,
-                    evidence_ids=candidate.evidence_ids,
-                    citations=citations,
-                    units=candidate.units,
-                    reporting_period=candidate.reporting_period,
-                    verification_status="UNVERIFIED",
-                    validation_notes=f"Unverified: assertion '{key}={expected}' not confirmed in cited evidence.",
-                )
-
-        # 4. Quantitative text-grounding verification for agent-generated claims
         if candidate.verify_text_grounding:
             mat_nums = _extract_material_claim_numbers(candidate.claim_text)
             aux_nums = candidate.auxiliary_grounded_numbers
@@ -424,30 +422,24 @@ class ClaimValidator:
                 and not any(abs(a - n) <= max(0.05, abs(a) * 1e-4) for a in aux_nums)
             ]
             if unmatched_claim_nums:
-                return ValidatedClaimDTO(
-                    claim_text=candidate.claim_text,
-                    claim_type=candidate.claim_type,
-                    evidence_ids=candidate.evidence_ids,
-                    citations=citations,
-                    units=candidate.units,
-                    reporting_period=candidate.reporting_period,
-                    verification_status="HALLUCINATION",
-                    is_hallucination=True,
-                    validation_notes=(
+                return cls._build_validated_claim(
+                    candidate,
+                    "HALLUCINATION",
+                    (
                         f"Rejected (Hallucination): numerical figure(s) {unmatched_claim_nums} not grounded "
                         f"in cited evidence {', '.join(candidate.evidence_ids)}."
                     ),
+                    citations=citations,
+                    is_hallucination=True,
+                    include_formula=False,
                 )
 
-        return ValidatedClaimDTO(
-            claim_text=candidate.claim_text,
-            claim_type=candidate.claim_type,
-            evidence_ids=candidate.evidence_ids,
+        return cls._build_validated_claim(
+            candidate,
+            "VERIFIED",
+            f"Verified against {len(cited)} SHA-256 hashed source record(s): {', '.join(candidate.evidence_ids)}.",
             citations=citations,
-            units=candidate.units,
-            reporting_period=candidate.reporting_period,
-            verification_status="VERIFIED",
-            validation_notes=f"Verified against {len(cited)} SHA-256 hashed source record(s): {', '.join(candidate.evidence_ids)}.",
+            include_formula=False,
         )
 
     @classmethod
@@ -456,6 +448,7 @@ class ClaimValidator:
         candidates: list[ClaimCandidate],
         evidence_by_code: dict[str, EvidenceRecordDTO],
     ) -> tuple[list[ValidatedClaimDTO], ValidationSummary]:
+        """Validate all claim candidates and return aggregate verification statistics."""
         validated = [cls.validate_claim(c, evidence_by_code) for c in candidates]
         total = len(validated)
         verified = sum(1 for c in validated if c.verification_status == "VERIFIED")

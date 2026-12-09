@@ -122,6 +122,7 @@ class DebateService:
         await db.commit()
 
     async def run_debate(self, db: AsyncSession, run_id: uuid.UUID) -> MultiAgentDebateResult | None:
+        """Run Bull, Bear, Quant, and Judge agents in LangGraph and persist the consensus debate."""
         loaded = await self._load_brief(db, run_id)
         if loaded is None:
             return None
@@ -207,6 +208,7 @@ class DebateService:
         yield f"event: completed\ndata: {result.model_dump_json()}\n\n"
 
     async def get_debate(self, db: AsyncSession, run_id: uuid.UUID) -> MultiAgentDebateResult | None:
+        """Reconstruct a persisted multi-agent debate report from PostgreSQL."""
         res = await db.execute(select(ResearchRun).where(ResearchRun.id == run_id))
         run = res.scalar_one_or_none()
         if run is None or not run.judge_decision_json:

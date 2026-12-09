@@ -19,6 +19,8 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 
 class SecurityScanResult(BaseModel):
+    """Structured prompt-injection scan output with sanitized text and SHA-256 hash."""
+
     injection_detected: bool
     patterns_matched: list[str] = Field(default_factory=list)
     quarantined_fragments: list[str] = Field(default_factory=list)
@@ -27,6 +29,8 @@ class SecurityScanResult(BaseModel):
 
 
 class UrlValidationResult(BaseModel):
+    """SSRF and allowlist check result for external document or news URLs."""
+
     allowed: bool
     reason: str
     domain: str | None = None
@@ -37,6 +41,7 @@ class SecurityGuard:
 
     @staticmethod
     def scan_and_sanitize(raw_text: str) -> SecurityScanResult:
+        """Detect injection/obfuscation patterns, quarantine matched lines, and return safe text."""
         text = raw_text or ""
         doc_hash = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
         matched_names: list[str] = []
@@ -87,6 +92,7 @@ class SecurityGuard:
 
     @staticmethod
     def validate_external_url(url: str, allowed_domains: list[str] | None = None) -> UrlValidationResult:
+        """Block private/loopback IPs, embedded credentials, non-HTTP schemes, and non-allowlisted hosts."""
         try:
             parsed = urlparse(url.strip())
         except Exception:

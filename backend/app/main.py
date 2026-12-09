@@ -1,9 +1,10 @@
 import logging
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -39,7 +40,8 @@ def reset_rate_limiter() -> None:
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Initialize database tables on startup and dispose the pool on shutdown."""
     await init_db()
     yield
     await engine.dispose()
@@ -61,7 +63,10 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def security_and_rate_limit_middleware(request: Request, call_next):
+async def security_and_rate_limit_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Enforce per-IP sliding-window rate limits and attach security response headers."""
     path = request.url.path
     if path.startswith("/api/"):
         client_ip = request.client.host if request.client else "unknown"
@@ -98,6 +103,7 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
 
 @app.exception_handler(Exception)
 async def sanitized_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Log unhandled errors internally and return a non-leaking 500 JSON payload."""
     logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, type(exc).__name__)
     return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
@@ -113,6 +119,7 @@ app.include_router(shocks_router, prefix=settings.api_prefix)
 
 @app.get("/health")
 async def health_check() -> dict:
+    """Verify database connectivity and report active market and LLM providers."""
     db_ok = False
     try:
         async with engine.connect() as conn:

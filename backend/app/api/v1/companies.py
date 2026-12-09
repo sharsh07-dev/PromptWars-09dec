@@ -10,6 +10,7 @@ router = APIRouter(prefix="/companies", tags=["companies"])
 
 
 def get_market_service() -> MarketService:
+    """Provide a `MarketService` instance for company lookup endpoints."""
     return MarketService(provider=NSEMarketDataProvider())
 
 
@@ -19,6 +20,7 @@ async def search_companies(
     db: AsyncSession = Depends(get_db),
     service: MarketService = Depends(get_market_service),
 ) -> list[CompanySearchResult]:
+    """Search NSE listed companies dynamically by symbol or company name."""
     return await service.search_companies(db, q)
 
 
@@ -28,6 +30,7 @@ async def get_company(
     db: AsyncSession = Depends(get_db),
     service: MarketService = Depends(get_market_service),
 ) -> dict:
+    """Return company profile, live quote, and corporate actions for `symbol`."""
     detail = await service.get_company_detail(db, symbol)
     if detail is None:
         raise HTTPException(

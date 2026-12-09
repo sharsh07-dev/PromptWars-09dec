@@ -7,6 +7,8 @@ VerificationState = Literal["VERIFIED", "UNVERIFIED", "CONTRADICTED", "HALLUCINA
 
 
 class AgentArgumentItem(BaseModel):
+    """Single source-cited analytical argument emitted by a research agent."""
+
     claim: str
     claim_type: Literal["factual", "derived", "analytical"] = "analytical"
     evidence_ids: list[str] = Field(default_factory=list)
@@ -19,6 +21,8 @@ class AgentArgumentItem(BaseModel):
 
 
 class AgentReport(BaseModel):
+    """Structured output produced independently by Bull, Bear, or Quant research agents."""
+
     agent: AgentName
     role: str
     summary: str
@@ -35,6 +39,8 @@ class AgentReport(BaseModel):
 
 
 class DisagreementPoint(BaseModel):
+    """Explicit point of contention between analyst roles preserved by the Judge."""
+
     topic: str
     bull_view: str
     bear_view: str
@@ -44,6 +50,8 @@ class DisagreementPoint(BaseModel):
 
 
 class JudgeDecision(BaseModel):
+    """Balanced consensus thesis synthesized from Bull, Bear, and Quant agent outputs."""
+
     agent: Literal["judge_agent"] = "judge_agent"
     direction: Literal["BULLISH", "BEARISH", "NEUTRAL"]
     final_thesis: str
@@ -64,6 +72,8 @@ class JudgeDecision(BaseModel):
 
 
 class DebateGateSummary(BaseModel):
+    """Verification gate tally across all agent arguments after claim checking."""
+
     total_agent_claims: int
     verified_claims: int
     unverified_claims: int
@@ -73,6 +83,8 @@ class DebateGateSummary(BaseModel):
 
 
 class MultiAgentDebateResult(BaseModel):
+    """Complete multi-agent research debate output including validated arguments and Judge verdict."""
+
     run_id: str
     symbol: str
     debate_status: str = "completed"

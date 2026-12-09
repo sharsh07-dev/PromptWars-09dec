@@ -15,18 +15,24 @@ router = APIRouter(prefix="/research", tags=["research"])
 
 
 class CreateResearchRunRequest(BaseModel):
+    """Payload to start an autonomous equity research run for an NSE symbol."""
+
     symbol: str = Field(..., min_length=1, max_length=32, description="NSE stock symbol (e.g. INFY, RELIANCE)")
 
 
 def get_research_service() -> ResearchService:
+    """Provide a `ResearchService` instance for dependency injection."""
     return ResearchService()
 
 
 def get_debate_service() -> DebateService:
+    """Provide a `DebateService` instance for dependency injection."""
     return DebateService()
 
 
 class GuardrailCheckRequest(BaseModel):
+    """Payload to evaluate a user query against educational/SEBI guardrails."""
+
     prompt: str = Field(..., min_length=2, max_length=2000)
     symbol: str | None = Field(default=None, max_length=32)
 
@@ -36,6 +42,7 @@ async def check_financial_guardrail(
     payload: GuardrailCheckRequest,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    """Evaluate query safety and log blocked advice/guarantee requests."""
     res = FinancialGuardrailService.evaluate_query(payload.prompt, symbol=payload.symbol)
     if not res.allowed:
         db.add(
@@ -58,6 +65,7 @@ async def create_research_run(
     db: AsyncSession = Depends(get_db),
     service: ResearchService = Depends(get_research_service),
 ) -> dict:
+    """Run live research ingestion, evidence extraction, and claim validation."""
     sym = payload.symbol.strip().upper()
     if not sym:
         raise HTTPException(status_code=422, detail="Symbol cannot be blank.")
@@ -70,6 +78,7 @@ async def list_research_runs(
     db: AsyncSession = Depends(get_db),
     service: ResearchService = Depends(get_research_service),
 ) -> list[dict]:
+    """List recent research runs optionally filtered by NSE symbol."""
     return await service.list_research_runs(db, symbol=symbol)
 
 
@@ -79,6 +88,7 @@ async def get_research_run(
     db: AsyncSession = Depends(get_db),
     service: ResearchService = Depends(get_research_service),
 ) -> dict:
+    """Retrieve a complete persisted research run by UUID."""
     run = await service.get_research_run(db, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Research run '{run_id}' not found.")
@@ -91,6 +101,7 @@ async def get_research_claims(
     db: AsyncSession = Depends(get_db),
     service: ResearchService = Depends(get_research_service),
 ) -> list[dict]:
+    """List all validated claims and citation status for a research run."""
     run = await service.get_research_run(db, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Research run '{run_id}' not found.")
@@ -104,6 +115,7 @@ async def search_run_evidence(
     db: AsyncSession = Depends(get_db),
     service: ResearchService = Depends(get_research_service),
 ) -> list[dict]:
+    """Retrieve or semantically search `EV_xxx` evidence passages for a run."""
     if not q.strip():
         run = await service.get_research_run(db, run_id)
         if run is None:
@@ -118,6 +130,7 @@ async def run_multi_agent_debate(
     db: AsyncSession = Depends(get_db),
     debate_service: DebateService = Depends(get_debate_service),
 ) -> dict:
+    """Execute concurrent Bull/Bear/Quant debate and Judge synthesis for a run."""
     result = await debate_service.run_debate(db, run_id)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Research run '{run_id}' not found.")
@@ -130,6 +143,7 @@ async def get_multi_agent_debate(
     db: AsyncSession = Depends(get_db),
     debate_service: DebateService = Depends(get_debate_service),
 ) -> dict:
+    """Fetch stored multi-agent debate reports and Judge verdict for a run."""
     result = await debate_service.get_debate(db, run_id)
     if result is None:
         raise HTTPException(
@@ -145,6 +159,7 @@ async def stream_multi_agent_debate(
     db: AsyncSession = Depends(get_db),
     debate_service: DebateService = Depends(get_debate_service),
 ) -> StreamingResponse:
+    """Stream multi-agent debate execution progress over Server-Sent Events."""
     return StreamingResponse(
         debate_service.stream_debate(db, run_id),
         media_type="text/event-stream",

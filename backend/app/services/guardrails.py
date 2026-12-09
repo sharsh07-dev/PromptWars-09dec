@@ -5,6 +5,8 @@ from pydantic import BaseModel, Field
 
 
 class GuardrailEvaluationResult(BaseModel):
+    """Decision record indicating whether a user prompt is educational or blocked."""
+
     allowed: bool
     status: Literal["EDUCATIONAL_ALLOWED", "BLOCKED_BY_GUARDRAIL"]
     category: Literal[
@@ -45,6 +47,7 @@ class FinancialGuardrailService:
 
     @classmethod
     def evaluate_query(cls, prompt: str, symbol: str | None = None) -> GuardrailEvaluationResult:
+        """Screen prompts for guaranteed returns, real brokerage orders, or personalised advice."""
         text = (prompt or "").strip()
         sym_tag = f" for {symbol.strip().upper()}" if symbol else ""
 

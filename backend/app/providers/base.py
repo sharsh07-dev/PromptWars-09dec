@@ -8,6 +8,8 @@ DataStatus = Literal["available", "delayed", "stale", "unavailable"]
 
 
 class CompanySearchResult(BaseModel):
+    """Lightweight NSE equity match returned by symbol/company search."""
+
     symbol: str
     exchange: str = "NSE"
     name: str | None = None
@@ -20,6 +22,8 @@ class CompanySearchResult(BaseModel):
 
 
 class CompanyProfile(BaseModel):
+    """Canonical company metadata and sector classification record."""
+
     symbol: str
     exchange: str = "NSE"
     series: str | None = None
@@ -31,6 +35,8 @@ class CompanyProfile(BaseModel):
 
 
 class MarketQuote(BaseModel):
+    """Real-time or provider-delayed NSE equity quote with explicit freshness telemetry."""
+
     symbol: str
     exchange: str = "NSE"
     series: str | None = None
@@ -56,6 +62,8 @@ class MarketQuote(BaseModel):
 
 
 class HistoricalCandle(BaseModel):
+    """Single daily OHLCV trading bar."""
+
     trade_date: date
     open: float
     high: float
@@ -66,6 +74,8 @@ class HistoricalCandle(BaseModel):
 
 
 class HistoricalSeries(BaseModel):
+    """Cleaned chronological historical price series for a listed stock."""
+
     symbol: str
     exchange: str = "NSE"
     from_date: date | None = None
@@ -82,6 +92,8 @@ class HistoricalSeries(BaseModel):
 
 
 class IndexQuote(BaseModel):
+    """Benchmark index snapshot with freshness and intraday range."""
+
     index_name: str
     group: str | None = None
     last: float | None = None
@@ -101,6 +113,8 @@ class IndexQuote(BaseModel):
 
 
 class MarketBreadth(BaseModel):
+    """Daily advance/decline breadth summary across the NSE equity universe."""
+
     trade_date: str | None = None
     total_stocks: int = 0
     advances: int = 0
@@ -114,6 +128,8 @@ class MarketBreadth(BaseModel):
 
 
 class CorporateAction(BaseModel):
+    """Corporate action record such as split, bonus, or dividend."""
+
     ex_date: str
     action_type: str
     purpose: str
@@ -121,6 +137,8 @@ class CorporateAction(BaseModel):
 
 
 class MarketMover(BaseModel):
+    """Top daily gainer or loser record."""
+
     symbol: str
     series: str | None = None
     ltp: float
@@ -138,25 +156,25 @@ class MarketDataProvider(ABC):
 
     @abstractmethod
     async def search_company(self, query: str) -> list[CompanySearchResult]:
-        pass
+        """Search Indian listed equities matching `query`."""
 
     @abstractmethod
     async def get_quote(self, symbol: str) -> MarketQuote:
-        pass
+        """Fetch latest equity quote for `symbol`."""
 
     @abstractmethod
     async def get_history(self, symbol: str, months: int = 6, end_date: str = "") -> HistoricalSeries:
-        pass
+        """Fetch historical daily OHLCV series for `symbol`."""
 
     @abstractmethod
     async def get_index_data(self, index_name: str = "NIFTY 50") -> IndexQuote | None:
-        pass
+        """Fetch latest quote for benchmark index `index_name`."""
 
     @abstractmethod
     async def get_corporate_actions(self, symbol: str) -> list[CorporateAction]:
-        pass
+        """Fetch exchange corporate actions for `symbol`."""
 
     @abstractmethod
     async def get_market_breadth(self) -> MarketBreadth | None:
-        pass
+        """Fetch latest broad-market advance/decline breadth."""
 

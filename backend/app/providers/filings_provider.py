@@ -3,7 +3,6 @@ import hashlib
 import logging
 import math
 import re
-import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any
@@ -17,17 +16,22 @@ from pydantic import BaseModel, Field
 from app.config import Settings, get_settings
 from app.services.freshness import parse_rss_datetime
 from app.services.security_guard import SecurityGuard
+from app.services.ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
 
 class FilingPageChunk(BaseModel):
+    """Single extracted text passage from an exchange filing PDF."""
+
     page_number: int
     section: str
     excerpt: str
 
 
 class FilingDocumentRecord(BaseModel):
+    """Exchange or regulatory filing metadata paired with SHA-256 hash and extracted page chunks."""
+
     symbol: str
     publisher: str
     source_type: str = "exchange_filing"
@@ -42,6 +46,8 @@ class FilingDocumentRecord(BaseModel):
 
 
 class QuarterlyFinancialRow(BaseModel):
+    """Normalized quarterly or annual income, cash-flow, and balance-sheet statement row."""
+
     period_end: str
     revenue: float | None = None
     operating_income: float | None = None
@@ -54,6 +60,8 @@ class QuarterlyFinancialRow(BaseModel):
 
 
 class FundamentalsPackage(BaseModel):
+    """Structured multi-period corporate financial package with provenance hash."""
+
     symbol: str
     yf_ticker: str
     source_url: str
@@ -118,8 +126,7 @@ class FilingsProvider:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
 
-    _shared_cache: dict[str, tuple[float, Any]] = {}
-    _MAX_CACHE_ENTRIES = 256
+    _shared_cache = TTLCache(max_entries=256, default_stale_sec=120.0)
 
     @classmethod
     def clear_cache(cls) -> None:
@@ -127,24 +134,10 @@ class FilingsProvider:
         cls._shared_cache.clear()
 
     def _cache_get(self, key: str, ttl_sec: float) -> Any | None:
-        entry = self._shared_cache.get(key)
-        if not entry:
-            return None
-        ts, val = entry
-        if (time.monotonic() - ts) > ttl_sec:
-            self._shared_cache.pop(key, None)
-            return None
-        return val
+        return self._shared_cache.get(key, ttl_sec)
 
     def _cache_set(self, key: str, value: Any) -> None:
-        if len(self._shared_cache) >= self._MAX_CACHE_ENTRIES:
-            now = time.monotonic()
-            expired = [k for k, (ts, _) in self._shared_cache.items() if now - ts > 120.0]
-            for k in expired:
-                self._shared_cache.pop(k, None)
-            while len(self._shared_cache) >= self._MAX_CACHE_ENTRIES:
-                self._shared_cache.pop(next(iter(self._shared_cache)))
-        self._shared_cache[key] = (time.monotonic(), value)
+        self._shared_cache.set(key, value)
 
     async def _safe_get_with_redirects(
         self,
@@ -202,6 +195,7 @@ class FilingsProvider:
     async def fetch_nse_filings(
         self, symbol: str, company_name: str | None = None, max_filings: int = 3
     ) -> tuple[list[FilingDocumentRecord], str]:
+        """Discover and parse NSE RSS announcements and financial-results PDFs for a symbol."""
         sym = symbol.strip().upper()
         retrieved_at = datetime.now(timezone.utc)
 
@@ -430,6 +424,7 @@ class FilingsProvider:
             )
 
     async def fetch_fundamentals(self, symbol: str) -> FundamentalsPackage:
+        """Retrieve quarterly and annual fundamentals from Yahoo Finance off the event loop."""
         return await asyncio.to_thread(self._fetch_yfinance_sync, symbol)
 
     async def fetch_sec_filings(
