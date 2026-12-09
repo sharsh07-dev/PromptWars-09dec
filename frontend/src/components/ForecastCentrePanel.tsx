@@ -60,7 +60,7 @@ export function ForecastCentrePanel() {
               Walk-forward statistical probabilities &amp; empirical return bands vs. NIFTY 50 over 20 trading sessions. Committed forecasts remain immutable.
             </p>
           </div>
-          <form onSubmit={handleSubmit} className="flex items-center gap-2">
+          <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
             <label htmlFor="forecast-symbol-input" className="sr-only">
               NSE symbol for 4-week forecast
             </label>
@@ -70,17 +70,17 @@ export function ForecastCentrePanel() {
               value={symbolInput}
               onChange={(e) => setSymbolInput(e.target.value.toUpperCase())}
               placeholder={selectedSymbol || "NSE Symbol (e.g. INFY)"}
-              className="w-44 rounded-full border border-[#8E8E8E] bg-[#FFFFFF] px-4 py-2 text-sm font-medium text-[#111111] placeholder-[#595959] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
+              className="w-full min-w-0 sm:w-44 rounded-full border border-[#8E8E8E] bg-[#FFFFFF] px-4 py-2 text-sm font-medium text-[#111111] placeholder-[#595959] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
             />
             <button
               type="submit"
               disabled={commitMutation.isPending}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#111111] px-5 py-2 text-xs font-bold text-[#FFFFFF] hover:bg-[#5D6E1E] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#111111] px-5 py-2 text-xs font-bold text-[#FFFFFF] hover:bg-[#5D6E1E] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
             >
               {commitMutation.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
-                <Target className="h-4 w-4 text-[#C4EB2B]" />
+                <Target className="h-4 w-4 text-[#C4EB2B]" aria-hidden="true" />
               )}
               {commitMutation.isPending ? "Calibrating…" : "Commit Forecast"}
             </button>
@@ -88,15 +88,24 @@ export function ForecastCentrePanel() {
               type="button"
               onClick={() => evaluateMutation.mutate()}
               disabled={evaluateMutation.isPending}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#8E8E8E]/60 bg-[#FFFFFF] px-4 py-2 text-xs font-bold text-[#111111] hover:bg-[#F8F8F8] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#8E8E8E]/60 bg-[#FFFFFF] px-4 py-2 text-xs font-bold text-[#111111] hover:bg-[#F8F8F8] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${evaluateMutation.isPending ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${evaluateMutation.isPending ? "animate-spin" : ""}`} aria-hidden="true" />
               {evaluateMutation.isPending ? "Evaluating…" : "Evaluate Matured"}
             </button>
           </form>
         </div>
+        {(commitMutation.isError || evaluateMutation.isError) && (
+          <p role="alert" className="mt-2 text-xs font-semibold text-[#B91C1C]">
+            {commitMutation.error instanceof Error
+              ? commitMutation.error.message
+              : evaluateMutation.error instanceof Error
+                ? evaluateMutation.error.message
+                : "Forecast request failed."}
+          </p>
+        )}
         {evaluateMutation.data && (
-          <p className="mt-2 text-xs font-medium text-[#5D6E1E]">
+          <p role="status" aria-live="polite" className="mt-2 text-xs font-medium text-[#5D6E1E]">
             Matured forecast evaluation complete: {evaluateMutation.data.evaluated_count} forecast(s) resolved.
           </p>
         )}
@@ -174,7 +183,14 @@ export function ForecastCentrePanel() {
 
                 {/* Active Electric Lime progress bar on Light Ash Gray track */}
                 {pct !== null && (
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
+                  <div
+                    role="progressbar"
+                    aria-valuenow={Math.round(pct)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`${f.symbol} calibrated ${f.direction} probability ${pct.toFixed(1)}% vs ${f.benchmark}`}
+                    className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]"
+                  >
                     <div
                       className={pct >= 50 ? "h-full rounded-full bg-[#C4EB2B]" : "h-full rounded-full bg-[#111111]"}
                       style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}

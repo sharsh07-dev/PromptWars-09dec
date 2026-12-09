@@ -355,10 +355,10 @@ export function CompanyExplorer() {
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="#E5E5E5" />
-                      <XAxis dataKey="trade_date" tick={{ fill: "#8E8E8E", fontSize: 11 }} minTickGap={24} />
+                      <XAxis dataKey="trade_date" tick={{ fill: "#595959", fontSize: 11 }} minTickGap={24} />
                       <YAxis
                         domain={["auto", "auto"]}
-                        tick={{ fill: "#8E8E8E", fontSize: 11 }}
+                        tick={{ fill: "#595959", fontSize: 11 }}
                         width={60}
                       />
                       <Tooltip
@@ -391,7 +391,7 @@ export function CompanyExplorer() {
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={historyQuery.data.candles}>
                       <XAxis dataKey="trade_date" hide />
-                      <YAxis tick={{ fill: "#8E8E8E", fontSize: 10 }} width={60} />
+                      <YAxis tick={{ fill: "#595959", fontSize: 10 }} width={60} />
                       <Tooltip
                         contentStyle={{
                           backgroundColor: "#FFFFFF",

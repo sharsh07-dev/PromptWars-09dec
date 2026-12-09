@@ -56,7 +56,7 @@ export function DataFreshnessBadge({
     <div className={`rounded-xl border px-3.5 py-2.5 text-xs shadow-xs ${style.bg}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold ${style.badge}`}>
-          <Icon className="h-3.5 w-3.5" />
+          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
           {style.label}
         </span>
         <span className="rounded-md border border-[#E5E5E5] bg-[#F8F8F8] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#111111]">

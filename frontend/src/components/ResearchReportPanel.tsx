@@ -578,6 +578,7 @@ export function ResearchReportPanel() {
             {fundamentals?.quarterly_rows && fundamentals.quarterly_rows.length > 0 ? (
               <div className="overflow-x-auto rounded-xl border border-[#E5E5E5]">
                 <table className="w-full text-left text-xs">
+                  <caption className="sr-only">Quarterly financial statements</caption>
                   <thead className="bg-[#E5E5E5]/60 font-bold text-[#111111]">
                     <tr>
                       <th scope="col" className="py-2.5 px-3">Period End</th>

@@ -183,6 +183,7 @@ export function PaperPortfolioPanel() {
                     <button
                       key={s}
                       type="button"
+                      aria-pressed={side === s}
                       onClick={() => setSide(s)}
                       className={`rounded-full py-1.5 font-extrabold transition ${
                         side === s
@@ -251,7 +252,7 @@ export function PaperPortfolioPanel() {
             </button>
 
             {allocateMutation.isError && (
-              <p className="font-semibold text-[#B91C1C]">
+              <p role="alert" className="font-semibold text-[#B91C1C]">
                 {allocateMutation.error instanceof Error
                   ? allocateMutation.error.message
                   : "Order evaluation failed"}
@@ -282,6 +283,7 @@ export function PaperPortfolioPanel() {
           ) : (
             <div className="space-y-3 text-xs">
               <div
+                role={lastOrder.validation.approved ? "status" : "alert"}
                 className={`rounded-xl border p-3.5 ${
                   lastOrder.validation.approved
                     ? "border-[#849C28] bg-[#C4EB2B]/25 text-[#111111]"
@@ -349,6 +351,7 @@ export function PaperPortfolioPanel() {
             ) : (
               <div className="overflow-x-auto rounded-xl border border-[#E5E5E5]">
                 <table className="w-full text-left text-xs">
+                  <caption className="sr-only">Virtual portfolio holdings and unrealized profit and loss</caption>
                   <thead className="bg-[#E5E5E5]/60 font-bold text-[#111111]">
                     <tr>
                       <th scope="col" className="py-2.5 px-3">Symbol</th>

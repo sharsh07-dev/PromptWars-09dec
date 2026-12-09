@@ -122,7 +122,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
           : "border-[#111111]/25";
     const headerBg =
       accent === "olive"
-        ? "bg-[#C4EB2B]/30 text-[#5D6E1E]"
+        ? "bg-[#C4EB2B]/30 text-[#3D4A11]"
         : accent === "rose"
           ? "bg-[#FEF2F2] text-[#B91C1C]"
           : "bg-[#E5E5E5]/70 text-[#111111]";
@@ -135,7 +135,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
               <Icon className="h-4 w-4" />
               {rep.role}
             </h4>
-            <p className="text-[11px] opacity-80">
+            <p className="text-[11px] font-medium">
               {rep.model_info} · {rep.execution_ms} ms
             </p>
           </div>

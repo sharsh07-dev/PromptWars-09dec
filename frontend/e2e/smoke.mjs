@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -97,7 +97,9 @@ async function main() {
     assert.equal(healthBody.status, "ok");
     await page.getByText("Live Feed").waitFor({ timeout: 10000 });
 
-    // Navigate all 8 workspace tabs cleanly and confirm lazy Suspense chunks hydrate
+    const axeSource = readFileSync(path.join(frontendDir, "node_modules/axe-core/axe.min.js"), "utf8");
+
+    // Navigate all 8 workspace tabs cleanly and enforce 0 Chrome WCAG 2.2 AA violations
     for (const { label, headline } of EXPECTED_TABS) {
       const tab = page.getByRole("tab", { name: label });
       await tab.click();
@@ -118,7 +120,40 @@ async function main() {
         { timeout: 10000 },
       );
       assert.equal(await tab.getAttribute("aria-selected"), "true");
+      await page.waitForTimeout(200);
+      await page.addScriptTag({ content: axeSource });
+      const audit = await page.evaluate(async () => {
+        const res = await window.axe.run(document, {
+          runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+        });
+        return {
+          violations: res.violations.map((v) => `${v.id}: ${v.help}`),
+          overflow: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      assert.deepEqual(audit.violations, [], `Accessibility violations on "${label}": ${audit.violations.join("; ")}`);
+      assert.equal(audit.overflow, false, `Desktop horizontal overflow on "${label}"`);
     }
+
+    // Verify zero horizontal overflow on 375px mobile across all tabs
+    await page.setViewportSize({ width: 375, height: 812 });
+    for (const { label } of EXPECTED_TABS) {
+      await page.getByRole("tab", { name: label }).click();
+      await page.waitForTimeout(180);
+      const mobOv = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      assert.equal(mobOv, false, `Mobile (375px) horizontal overflow on "${label}"`);
+    }
+    // Verify zero horizontal overflow under 200% text zoom (WCAG 1.4.4)
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "32px";
+    });
+    await page.waitForTimeout(150);
+    const zoomOv = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    assert.equal(zoomOv, false, "200% text resize caused horizontal overflow");
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "";
+    });
 
     // Exercise interactive POST mutation: submit prohibited guarantee/broker query on Settings tab
     await page.getByRole("tab", { name: "Settings" }).click();

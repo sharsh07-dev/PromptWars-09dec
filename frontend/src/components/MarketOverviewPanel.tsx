@@ -26,7 +26,7 @@ export function MarketOverviewPanel() {
 
   if (isError || !data) {
     return (
-      <div className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-5 text-sm text-[#B91C1C]">
+      <div role="alert" className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-5 text-sm text-[#B91C1C]">
         <p className="font-bold">Live NSE market overview unavailable</p>
         <p className="mt-1 text-[#991B1B]">
           {error instanceof Error ? error.message : "Could not reach live NSE market data."}
@@ -63,7 +63,7 @@ export function MarketOverviewPanel() {
           disabled={isFetching}
           className="inline-flex items-center gap-1.5 rounded-full border border-[#8E8E8E]/60 bg-[#FFFFFF] px-4 py-2 text-xs font-bold text-[#111111] transition hover:border-[#111111] hover:bg-[#E5E5E5]/40 disabled:opacity-50"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} aria-hidden="true" />
           Refresh
         </button>
       </div>
@@ -93,8 +93,8 @@ export function MarketOverviewPanel() {
                       : "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
                   }`}
                 >
-                  {positive ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                  {positive ? "+" : ""}
+                  {positive ? <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowDownRight className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {positive ? "Up +" : "Down "}
                   {formatNumber(idx.percent_change)}%
                 </span>
               </div>
@@ -118,7 +118,7 @@ export function MarketOverviewPanel() {
         <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs lg:col-span-2">
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#111111]">
-              <Activity className="h-4 w-4 text-[#5D6E1E]" />
+              <Activity className="h-4 w-4 text-[#5D6E1E]" aria-hidden="true" />
               NSE Market Breadth {breadth?.trade_date ? `(${breadth.trade_date})` : ""}
             </h3>
             {breadth?.ad_ratio !== null && breadth?.ad_ratio !== undefined && (
@@ -129,8 +129,12 @@ export function MarketOverviewPanel() {
           </div>
           {breadth ? (
             <div className="mt-4 space-y-4">
-              {/* Electric Lime Advances + Slate/Rose Declines on Light Ash Track */}
-              <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
+              {/* Electric Lime Advances + Dark Declines on Light Ash Track */}
+              <div
+                role="img"
+                aria-label={`NSE market breadth: ${breadth.advances} advances (${advPct.toFixed(1)}%), ${breadth.declines} declines (${decPct.toFixed(1)}%), ${breadth.unchanged} unchanged`}
+                className="flex h-3.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]"
+              >
                 <div className="bg-[#C4EB2B]" style={{ width: `${advPct}%` }} />
                 <div className="bg-[#111111]/75" style={{ width: `${decPct}%` }} />
               </div>
@@ -193,7 +197,7 @@ export function MarketOverviewPanel() {
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
           <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-[#5D6E1E]">
-            <TrendingUp className="h-4 w-4 text-[#849C28]" />
+            <TrendingUp className="h-4 w-4 text-[#849C28]" aria-hidden="true" />
             NIFTY 50 Top Gainers
           </h3>
           <div className="divide-y divide-[#E5E5E5]">
@@ -221,7 +225,7 @@ export function MarketOverviewPanel() {
 
         <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
           <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-[#B91C1C]">
-            <TrendingDown className="h-4 w-4" />
+            <TrendingDown className="h-4 w-4" aria-hidden="true" />
             NIFTY 50 Top Losers
           </h3>
           <div className="divide-y divide-[#E5E5E5]">

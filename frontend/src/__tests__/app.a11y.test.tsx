@@ -103,7 +103,7 @@ describe("SignalDesk Accessibility & Interactive Tab Navigation", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders all 8 tabs cleanly and passes axe-core WCAG 2.1 AA checks on every tab", async () => {
+  it("renders all 8 tabs cleanly and passes axe-core WCAG 2.2 AA checks on every tab", async () => {
     const qc = createTestClient();
     const { container } = render(
       <QueryClientProvider client={qc}>
@@ -112,6 +112,7 @@ describe("SignalDesk Accessibility & Interactive Tab Navigation", () => {
     );
 
     await waitFor(() => expect(screen.getByRole("tablist")).toBeTruthy());
+    expect(screen.getByRole("tabpanel")).toBeTruthy();
     const tabs = screen.getAllByRole("tab");
     expect(tabs.length).toBe(8);
 
@@ -122,9 +123,9 @@ describe("SignalDesk Accessibility & Interactive Tab Navigation", () => {
       await waitFor(() => expect(screen.queryByText(/Loading workspace view/i)).toBeNull());
 
       const results = await axe.run(container, {
-        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
         rules: {
-          // jsdom lacks computed stylesheets/layout for color-contrast; verified statically & in Chrome
+          // jsdom lacks computed stylesheets/layout for color-contrast; verified in real Chrome
           "color-contrast": { enabled: false },
         },
       });

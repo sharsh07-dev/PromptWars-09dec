@@ -193,10 +193,11 @@ export function App() {
     const active = activeTab === tab;
     return (
       <button
+        id={`tab-${tab}`}
         type="button"
         role="tab"
         aria-selected={active}
-        aria-controls="main-content"
+        aria-controls="workspace-panel"
         onClick={() => setActiveTab(tab)}
         className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
           active
@@ -229,7 +230,6 @@ export function App() {
             type="button"
             onClick={() => setActiveTab("dashboard")}
             className="flex items-center gap-2 text-left shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
-            aria-label="SignalDesk home"
           >
             <div className="flex h-9 w-9 items-center justify-center rounded-xl border-2 border-[#FFFFFF] bg-[#111111] text-[#C4EB2B]">
               <BarChart3 className="h-4.5 w-4.5" aria-hidden="true" />
@@ -238,12 +238,13 @@ export function App() {
               <span className="block text-sm font-extrabold tracking-tight text-[#111111]">SignalDesk</span>
               <span className="block text-[10px] font-bold text-[#3D4A11]">Equity Research · NSE/BSE</span>
             </div>
+            <span className="sr-only"> — Return to Markets overview</span>
           </button>
 
           <nav
             role="tablist"
             aria-label="SignalDesk workspace navigation"
-            className="order-3 xl:order-2 flex w-full xl:w-auto items-center gap-1 overflow-x-auto pb-0.5 xl:pb-0"
+            className="order-3 xl:order-2 flex w-full xl:w-auto flex-wrap items-center gap-1"
           >
             {navBtn("dashboard", "Markets", LayoutDashboard)}
             {navBtn("explore", "Stocks", Compass)}
@@ -339,18 +340,23 @@ export function App() {
       </section>
 
       <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 focus:outline-none">
-        <ErrorBoundary resetKey={activeTab}>
-          <Suspense fallback={<PanelLoader />}>
-            {activeTab === "dashboard" && <MarketOverviewPanel />}
-            {activeTab === "explore" && <CompanyExplorer />}
-            {activeTab === "research" && <ResearchReportPanel />}
-            {activeTab === "forecasts" && <ForecastCentrePanel />}
-            {activeTab === "portfolio" && <PaperPortfolioPanel />}
-            {activeTab === "shocks" && <MarketShockArenaPanel />}
-            {activeTab === "evidence" && <EvidenceExplorerPanel />}
-            {activeTab === "settings" && <SettingsPanel />}
-          </Suspense>
-        </ErrorBoundary>
+        <p role="status" aria-live="polite" className="sr-only">
+          Active section: {heroMeta.headline}
+        </p>
+        <div id="workspace-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
+          <ErrorBoundary resetKey={activeTab}>
+            <Suspense fallback={<PanelLoader />}>
+              {activeTab === "dashboard" && <MarketOverviewPanel />}
+              {activeTab === "explore" && <CompanyExplorer />}
+              {activeTab === "research" && <ResearchReportPanel />}
+              {activeTab === "forecasts" && <ForecastCentrePanel />}
+              {activeTab === "portfolio" && <PaperPortfolioPanel />}
+              {activeTab === "shocks" && <MarketShockArenaPanel />}
+              {activeTab === "evidence" && <EvidenceExplorerPanel />}
+              {activeTab === "settings" && <SettingsPanel />}
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       </main>
 
       <footer className="border-t border-[#E5E5E5] bg-[#FFFFFF] py-3">

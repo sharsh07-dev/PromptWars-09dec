@@ -37,6 +37,7 @@ export function SettingsPanel() {
           <div className="grid grid-cols-2 gap-3 pt-1">
             <button
               type="button"
+              aria-pressed={readingMode === "beginner"}
               onClick={() => setReadingMode("beginner")}
               className={`rounded-2xl border p-4 text-left transition ${readingMode === "beginner"
                 ? "border-[#111111] bg-[#111111] text-[#FFFFFF]"
@@ -50,6 +51,7 @@ export function SettingsPanel() {
             </button>
             <button
               type="button"
+              aria-pressed={readingMode === "research"}
               onClick={() => setReadingMode("research")}
               className={`rounded-2xl border p-4 text-left transition ${readingMode === "research"
                 ? "border-[#111111] bg-[#111111] text-[#FFFFFF]"
@@ -114,6 +116,7 @@ export function SettingsPanel() {
         </form>
         {guardrailMut.data && (
           <div
+            role={guardrailMut.data.allowed ? "status" : "alert"}
             className={`rounded-xl border p-3.5 ${guardrailMut.data.allowed
               ? "border-[#849C28] bg-[#C4EB2B]/20 text-[#111111]"
               : "border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]"
