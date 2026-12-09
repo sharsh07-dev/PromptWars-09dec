@@ -1,7 +1,11 @@
+import logging
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.api.v1 import (
@@ -17,7 +21,19 @@ from app.config import get_settings
 from app.db.init_db import init_db
 from app.db.session import engine
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
+
+# Sliding-window per-IP rate limiting (PRD security hardening)
+_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+RATE_LIMIT_WINDOW_SEC = 60.0
+RATE_LIMIT_READ_PER_MIN = 180
+RATE_LIMIT_WRITE_PER_MIN = 45
+
+
+def reset_rate_limiter() -> None:
+    """Clear in-memory rate limit buckets (used by isolated security tests)."""
+    _RATE_BUCKETS.clear()
 
 
 @asynccontextmanager
@@ -37,9 +53,46 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def security_and_rate_limit_middleware(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/"):
+        client_ip = request.client.host if request.client else "unknown"
+        is_write = request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+        bucket_key = f"{client_ip}:{'w' if is_write else 'r'}"
+        limit = RATE_LIMIT_WRITE_PER_MIN if is_write else RATE_LIMIT_READ_PER_MIN
+        now = time.monotonic()
+        dq = _RATE_BUCKETS[bucket_key]
+        while dq and now - dq[0] > RATE_LIMIT_WINDOW_SEC:
+            dq.popleft()
+        if len(dq) >= limit:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Please wait before sending more requests."},
+                headers={"Retry-After": str(int(RATE_LIMIT_WINDOW_SEC))},
+            )
+        dq.append(now)
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+@app.exception_handler(Exception)
+async def sanitized_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, type(exc).__name__)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+
 
 app.include_router(companies_router, prefix=settings.api_prefix)
 app.include_router(market_router, prefix=settings.api_prefix)
@@ -66,4 +119,3 @@ async def health_check() -> dict:
         "database": "connected" if db_ok else "error",
         "provider": "NSE_MCP",
     }
-

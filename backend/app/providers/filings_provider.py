@@ -7,7 +7,6 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import urlparse
 
 import pymupdf  # PyMuPDF
 import httpx
@@ -376,3 +375,185 @@ class FilingsProvider:
 
     async def fetch_fundamentals(self, symbol: str) -> FundamentalsPackage:
         return await asyncio.to_thread(self._fetch_yfinance_sync, symbol)
+
+    async def fetch_sec_filings(
+        self, symbol: str, company_name: str | None = None, max_filings: int = 2
+    ) -> tuple[list[FilingDocumentRecord], str]:
+        """Fetch recent SEC EDGAR 20-F / 6-K filings when an Indian equity also carries a US ADR listing."""
+        sym = symbol.strip().upper()
+        adr_map = {
+            "INFY": "INFY",
+            "HDFCBANK": "HDB",
+            "ICICIBANK": "IBN",
+            "WIPRO": "WIT",
+            "DRREDDY": "RDY",
+            "SIFY": "SIFY",
+            "MMYT": "MMYT",
+            "WNS": "WNS",
+        }
+        target_ticker = adr_map.get(sym, sym)
+        retrieved_at = datetime.now(timezone.utc)
+        headers = {"User-Agent": self.settings.sec_user_agent, "Accept": "application/json"}
+
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                tickers_resp = await client.get(self.settings.sec_company_tickers_url, headers=headers)
+                tickers_resp.raise_for_status()
+                tickers_data = tickers_resp.json()
+
+                matched_cik: str | None = None
+                matched_title = company_name or sym
+                name_clean = re.sub(r"\b(limited|ltd|india|industries)\b", "", (company_name or ""), flags=re.I).strip().lower()
+                for item in tickers_data.values():
+                    tkr = str(item.get("ticker") or "").upper()
+                    ttl = str(item.get("title") or "").lower()
+                    if tkr == target_ticker or (name_clean and len(name_clean) >= 5 and name_clean in ttl and any(k in ttl for k in ("limited", "ltd", "india", "infosys", "hdfc", "icici", "wipro", "dr. reddy"))):
+                        matched_cik = str(item.get("cik_str")).zfill(10)
+                        matched_title = str(item.get("title") or matched_title)
+                        break
+
+                if not matched_cik:
+                    return [], "not_us_listed"
+
+                sub_url = f"https://data.sec.gov/submissions/CIK{matched_cik}.json"
+                sub_resp = await client.get(sub_url, headers=headers)
+                sub_resp.raise_for_status()
+                sub = sub_resp.json()
+        except Exception as exc:
+            return [], f"unavailable ({type(exc).__name__})"
+
+        recent = (sub.get("filings") or {}).get("recent") or {}
+        forms = recent.get("form") or []
+        dates = recent.get("filingDate") or []
+        acc_nums = recent.get("accessionNumber") or []
+        prim_docs = recent.get("primaryDocument") or []
+        descs = recent.get("primaryDocDescription") or []
+
+        filings: list[FilingDocumentRecord] = []
+        cik_int = str(int(matched_cik))
+        for form, fdate, acc, pdoc, desc in zip(forms, dates, acc_nums, prim_docs, descs):
+            if str(form).upper() not in {"20-F", "6-K", "10-K", "10-Q"}:
+                continue
+            acc_no_dash = str(acc).replace("-", "")
+            doc_url = f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{acc_no_dash}/{pdoc}"
+            excerpt = f"SEC EDGAR {form} for {matched_title} (CIK {matched_cik}) filed {fdate}: {desc or pdoc}."
+            scan = SecurityGuard.scan_and_sanitize(excerpt)
+            pub_dt = None
+            try:
+                pub_dt = datetime.strptime(str(fdate), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            except ValueError:
+                pass
+            filings.append(
+                FilingDocumentRecord(
+                    symbol=sym,
+                    publisher="SEC EDGAR",
+                    source_type="sec_filing",
+                    title=f"SEC Form {form} ({fdate}) — {desc or matched_title}",
+                    document_url=doc_url,
+                    document_hash=hashlib.sha256(f"{doc_url}|{fdate}|{form}".encode("utf-8")).hexdigest(),
+                    published_at=pub_dt,
+                    retrieved_at=retrieved_at,
+                    page_count=1,
+                    chunks=[
+                        FilingPageChunk(
+                            page_number=1,
+                            section=f"SEC {form} Filing ({fdate})",
+                            excerpt=scan.sanitized_text,
+                        )
+                    ],
+                    extraction_status="sec_edgar_index",
+                )
+            )
+            if len(filings) >= max_filings:
+                break
+
+        return filings, "available" if filings else "no_recent_filings"
+
+    async def fetch_regulatory_press_releases(self, max_items: int = 12) -> tuple[list[FilingDocumentRecord], dict[str, str]]:
+        """Fetch official RBI press releases and SEBI announcements for macro/fraud primary verification."""
+        retrieved_at = datetime.now(timezone.utc)
+        records: list[FilingDocumentRecord] = []
+        statuses: dict[str, str] = {}
+
+        feeds = [
+            ("RBI Official Press Release", self.settings.rbi_press_rss_url, "RBI"),
+            ("SEBI Official Feed", self.settings.sebi_rss_url, "SEBI"),
+        ]
+        for publisher, feed_url, sym_tag in feeds:
+            try:
+                async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                    resp = await client.get(feed_url, headers={"User-Agent": "Mozilla/5.0"})
+                    resp.raise_for_status()
+                root = ET.fromstring(resp.content)
+                statuses[sym_tag] = "available"
+                for item in root.findall(".//item")[:max_items]:
+                    title = (item.findtext("title") or "").strip()
+                    link = (item.findtext("link") or "").strip()
+                    desc = re.sub(r"<[^>]+>", " ", (item.findtext("description") or "")).strip()
+                    pub_raw = (item.findtext("pubDate") or "").strip()
+                    if not title or not link:
+                        continue
+                    excerpt_raw = f"{title}. {desc}"[:900].strip()
+                    scan = SecurityGuard.scan_and_sanitize(excerpt_raw)
+                    records.append(
+                        FilingDocumentRecord(
+                            symbol=sym_tag,
+                            publisher=publisher,
+                            source_type="regulatory_release",
+                            title=title,
+                            document_url=link,
+                            document_hash=hashlib.sha256(f"{link}|{title}".encode("utf-8")).hexdigest(),
+                            published_at=_parse_nse_rss_date(pub_raw),
+                            retrieved_at=retrieved_at,
+                            page_count=1,
+                            chunks=[
+                                FilingPageChunk(
+                                    page_number=1,
+                                    section=f"{sym_tag} Official Release",
+                                    excerpt=scan.sanitized_text,
+                                )
+                            ],
+                            extraction_status="official_rss",
+                        )
+                    )
+            except Exception as exc:
+                statuses[sym_tag] = f"unavailable ({type(exc).__name__})"
+
+        return records, statuses
+
+    async def fetch_and_verify_primary_url(self, url: str) -> tuple[bool, str, str]:
+        """Fetch an allowlisted primary regulatory URL and verify HTTP 200 + non-empty sanitized text."""
+        url_check = SecurityGuard.validate_external_url(url, allowed_domains=self.settings.allowed_filing_domains)
+        if not url_check.allowed:
+            return False, url_check.reason, ""
+
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+                if resp.status_code != 200:
+                    return False, f"Primary source URL returned HTTP {resp.status_code} (not found/unverified).", ""
+                raw_bytes = resp.content[: self.settings.max_pdf_bytes]
+                ctype = (resp.headers.get("content-type") or "").lower()
+        except Exception as exc:
+            return False, f"Failed to fetch primary URL ({type(exc).__name__}).", ""
+
+        if "pdf" in ctype or url.lower().endswith(".pdf"):
+            try:
+                _, chunks = await asyncio.to_thread(_extract_pdf_chunks, raw_bytes, 4)
+                extracted = " ".join(c.excerpt for c in chunks)
+            except Exception as exc:
+                return False, f"Failed to parse primary PDF ({type(exc).__name__}).", ""
+        else:
+            html_txt = raw_bytes.decode("utf-8", errors="ignore")
+            no_scripts = re.sub(r"<(script|style)\b[\s\S]*?</\1>", " ", html_txt, flags=re.I)
+            extracted = re.sub(r"<[^>]+>", " ", no_scripts)
+            extracted = re.sub(r"\s+", " ", extracted).strip()[:6000]
+
+        if len(extracted) < 40:
+            return False, "Fetched primary URL contained insufficient verifiable text.", ""
+
+        scan = SecurityGuard.scan_and_sanitize(extracted)
+        if scan.injection_detected:
+            return False, "Fetched primary URL contained suspicious injection content.", ""
+
+        return True, "Primary URL fetched and sanitized successfully.", scan.sanitized_text

@@ -21,6 +21,8 @@ import type { AgentReport, MultiAgentDebateResult } from "../types/research";
 interface Props {
   runId: string;
   symbol: string;
+  debateStatus?: string;
+  offlineSnapshot?: boolean;
 }
 
 const NODE_LABELS: Record<string, string> = {
@@ -33,7 +35,7 @@ const NODE_LABELS: Record<string, string> = {
   forecast_commit: "Committed Forecast",
 };
 
-export function AgentDebatePanel({ runId, symbol }: Props) {
+export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot = false }: Props) {
   const queryClient = useQueryClient();
   const inspectEvidence = useAppStore((s) => s.inspectEvidence);
   const [streaming, setStreaming] = useState(false);
@@ -43,6 +45,8 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
   const debateQuery = useQuery({
     queryKey: ["agent-debate", runId],
     queryFn: () => getMultiAgentDebate(runId),
+    enabled: Boolean(runId) && debateStatus === "completed" && !offlineSnapshot,
+    refetchOnWindowFocus: false,
     retry: false,
   });
 
@@ -63,6 +67,7 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
       return;
     }
 
+    let settled = false;
     const es = new EventSource(getDebateStreamUrl(runId));
     es.addEventListener("node", (ev) => {
       try {
@@ -75,9 +80,11 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
       }
     });
     es.addEventListener("completed", (ev) => {
+      settled = true;
       try {
         const result = JSON.parse((ev as MessageEvent).data) as MultiAgentDebateResult;
         queryClient.setQueryData(["agent-debate", runId], result);
+        queryClient.invalidateQueries({ queryKey: ["research-run", runId] });
       } catch {
         queryClient.invalidateQueries({ queryKey: ["agent-debate", runId] });
       }
@@ -86,10 +93,12 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
     });
     es.addEventListener("error", async () => {
       es.close();
-      // Fallback to POST if SSE was interrupted
+      if (settled) return;
+      settled = true;
       try {
         const res = await runMultiAgentDebate(runId);
         queryClient.setQueryData(["agent-debate", runId], res);
+        queryClient.invalidateQueries({ queryKey: ["research-run", runId] });
       } catch (err) {
         setStreamError(err instanceof Error ? err.message : "SSE stream error");
       } finally {
@@ -102,71 +111,74 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
 
   const renderAgentCard = (
     rep: AgentReport,
-    accent: "emerald" | "rose" | "sky",
+    accent: "olive" | "rose" | "ink",
     Icon: typeof TrendingUp
   ) => {
     const borderCls =
-      accent === "emerald"
-        ? "border-emerald-500/30"
+      accent === "olive"
+        ? "border-[#849C28]"
         : accent === "rose"
-          ? "border-rose-500/30"
-          : "border-sky-500/30";
-    const titleCls =
-      accent === "emerald" ? "text-emerald-300" : accent === "rose" ? "text-rose-300" : "text-sky-300";
+          ? "border-[#FECACA]"
+          : "border-[#111111]/25";
+    const headerBg =
+      accent === "olive"
+        ? "bg-[#C4EB2B]/30 text-[#5D6E1E]"
+        : accent === "rose"
+          ? "bg-[#FEF2F2] text-[#B91C1C]"
+          : "bg-[#E5E5E5]/70 text-[#111111]";
 
     return (
-      <div className={`rounded-xl border ${borderCls} bg-slate-900/75 p-4 flex flex-col gap-3`}>
-        <div className="flex items-start justify-between gap-2">
+      <div className={`rounded-2xl border ${borderCls} bg-[#FFFFFF] p-4 shadow-xs flex flex-col gap-3`}>
+        <div className={`flex items-start justify-between gap-2 rounded-xl px-3 py-2.5 ${headerBg}`}>
           <div>
-            <h4 className={`flex items-center gap-1.5 text-sm font-semibold ${titleCls}`}>
+            <h4 className="flex items-center gap-1.5 text-sm font-extrabold">
               <Icon className="h-4 w-4" />
               {rep.role}
             </h4>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] opacity-80">
               {rep.model_info} · {rep.execution_ms} ms
             </p>
           </div>
-          <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-slate-300">
+          <span className="rounded-full bg-[#FFFFFF] px-2.5 py-0.5 text-[10px] font-mono font-bold text-[#111111] border border-[#E5E5E5]">
             {rep.arguments.length} arg(s)
           </span>
         </div>
 
-        <p className="text-xs leading-relaxed text-slate-200">{rep.summary}</p>
+        <p className="text-xs leading-relaxed text-[#111111]">{rep.summary}</p>
 
         <div className="space-y-2">
           {rep.arguments.map((arg, idx) => (
-            <div key={idx} className="rounded-lg border border-slate-800 bg-slate-950/75 p-2.5 text-xs">
+            <div key={idx} className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-3 text-xs">
               <div className="flex items-start justify-between gap-2">
-                <p className="font-medium text-slate-100">{arg.claim}</p>
+                <p className="font-bold text-[#111111]">{arg.claim}</p>
                 <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                    arg.verification_status === "VERIFIED"
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : arg.verification_status === "CONTRADICTED"
-                        ? "bg-rose-500/15 text-rose-300"
-                        : "bg-amber-500/15 text-amber-300"
-                  }`}
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${arg.verification_status === "VERIFIED"
+                    ? "bg-[#C4EB2B] text-[#111111]"
+                    : arg.verification_status === "CONTRADICTED"
+                      ? "bg-[#FEE2E2] text-[#B91C1C]"
+                      : "bg-[#FEF3C7] text-[#92400E]"
+                    }`}
                 >
                   {arg.verification_status}
                 </span>
               </div>
-              <p className="mt-1 text-[11px] text-slate-400">{arg.reasoning}</p>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                <span>Conf: {Math.round(arg.confidence * 100)}%</span>
+              <p className="mt-1 text-[11px] text-[#595959]">{arg.reasoning}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-[#595959]">
+                <span className="font-semibold text-[#111111]">Conf: {Math.round(arg.confidence * 100)}%</span>
                 {arg.evidence_ids.map((eid) => (
                   <button
                     key={eid}
                     type="button"
                     onClick={() => inspectEvidence(eid)}
-                    className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-sky-300 hover:bg-sky-500/25"
+                    className="rounded-full bg-[#111111] px-2 py-0.5 font-mono font-bold text-[#C4EB2B] hover:bg-[#5D6E1E]"
                   >
                     {eid}
                   </button>
                 ))}
               </div>
               {arg.citations && arg.citations.length > 0 && (
-                <div className="mt-1.5 rounded bg-slate-900/90 px-2 py-1 text-[10px] text-slate-400">
-                  <span className="font-medium text-slate-300">{arg.citations[0].document_title}:</span>{" "}
+                <div className="mt-2 rounded-lg border border-[#E5E5E5] bg-[#FFFFFF] px-2.5 py-1.5 text-[10px] text-[#595959]">
+                  <span className="font-bold text-[#111111]">{arg.citations[0].document_title}:</span>{" "}
                   <span className="line-clamp-2">&ldquo;{arg.citations[0].passage}&rdquo;</span>
                 </div>
               )}
@@ -174,16 +186,16 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
           ))}
         </div>
 
-        <div className="mt-auto space-y-2 border-t border-slate-800 pt-2.5 text-[11px] text-slate-400">
+        <div className="mt-auto space-y-1.5 border-t border-[#E5E5E5] pt-2.5 text-[11px] text-[#595959]">
           {rep.risks_acknowledged.length > 0 && (
             <div>
-              <span className="font-semibold text-slate-300">Risks acknowledged: </span>
+              <span className="font-bold text-[#111111]">Risks acknowledged: </span>
               {rep.risks_acknowledged.join(" · ")}
             </div>
           )}
           {rep.assumptions.length > 0 && (
             <div>
-              <span className="font-semibold text-slate-300">Assumptions: </span>
+              <span className="font-bold text-[#111111]">Assumptions: </span>
               {rep.assumptions.join(" · ")}
             </div>
           )}
@@ -193,44 +205,43 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
   };
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
+    <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 className="flex items-center gap-2 text-base font-semibold text-slate-100">
-            <Bot className="h-5 w-5 text-sky-400" />
+          <h3 className="flex items-center gap-2 text-base font-extrabold text-[#111111]">
+            <Bot className="h-5 w-5 text-[#5D6E1E]" />
             AI Research Desk — Multi-Agent Debate ({symbol})
           </h3>
-          <p className="text-xs text-slate-400">
-            LangGraph parallel orchestration: Bull, Bear, and Quant researchers evaluate the same evidence package concurrently, followed by Consensus Judge synthesis &amp; Claim Validation Gate.
+          <p className="text-xs text-[#595959]">
+            Independent Growth, Risk, and Quantitative analysts evaluate the same verified evidence before Judge synthesis.
           </p>
         </div>
         <button
           type="button"
           onClick={handleStartDebate}
           disabled={streaming}
-          className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-60"
+          className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#111111] px-5 py-2.5 text-xs font-bold text-[#FFFFFF] transition hover:bg-[#5D6E1E] disabled:opacity-60"
         >
-          {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scale className="h-4 w-4" />}
-          {streaming ? "Running LangGraph Debate…" : debate ? "Re-run Multi-Agent Debate" : "Launch Multi-Agent Debate"}
+          {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scale className="h-4 w-4 text-[#C4EB2B]" />}
+          {streaming ? "Running Analyst Debate…" : debate ? "Re-run Debate" : "Launch Analyst Debate"}
         </button>
       </div>
 
       {/* Live SSE Node Progress */}
       {(streaming || completedNodes.length > 0) && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[11px]">
-          <span className="text-slate-400">Workflow stream:</span>
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-3 text-[11px]">
+          <span className="font-bold text-[#595959]">Workflow stream:</span>
           {Object.entries(NODE_LABELS).map(([key, label]) => {
             const done = completedNodes.includes(key);
             return (
               <span
                 key={key}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium ${
-                  done
-                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                    : "bg-slate-900 text-slate-500 border border-slate-800"
-                }`}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold ${done
+                  ? "bg-[#C4EB2B] text-[#111111] border border-[#849C28]"
+                  : "bg-[#FFFFFF] text-[#595959] border border-[#E5E5E5]"
+                  }`}
               >
-                {done && <CheckCircle2 className="h-3 w-3" />}
+                {done && <CheckCircle2 className="h-3 w-3 text-[#5D6E1E]" />}
                 {label}
               </span>
             );
@@ -238,11 +249,11 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
         </div>
       )}
 
-      {streamError && <p className="text-xs text-rose-300">{streamError}</p>}
+      {streamError && <p className="text-xs font-semibold text-[#B91C1C]">{streamError}</p>}
 
       {!debate && !streaming && (
-        <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 p-6 text-center text-xs text-slate-400">
-          Click <strong>Launch Multi-Agent Debate</strong> above to run Bull, Bear, Quant, and Judge agents with real-time SSE streaming over this run&apos;s verified evidence.
+        <div className="rounded-xl border-2 border-dashed border-[#8E8E8E]/50 bg-[#F8F8F8] p-6 text-center text-xs text-[#595959]">
+          Click <strong className="text-[#111111]">Launch Multi-Agent Debate</strong> above to run Bull, Bear, Quant, and Judge agents with real-time SSE streaming over this run&apos;s verified evidence.
         </div>
       )}
 
@@ -250,21 +261,29 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
         <div className="space-y-5">
           {/* Committed Probabilistic Forecast */}
           {debate.forecast && (
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-4 space-y-2">
+            <div className="rounded-2xl border-2 border-[#849C28] bg-[#C4EB2B]/25 p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-300">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[#5D6E1E]">
                   <Target className="h-4 w-4" />
                   Committed Calibrated Forecast ({debate.forecast.horizon_label})
                 </span>
-                <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200">
+                <span className="rounded-full bg-[#111111] px-3 py-0.5 text-[11px] font-bold text-[#C4EB2B]">
                   {debate.forecast.direction} ·{" "}
                   {debate.forecast.probability_outperform !== null
                     ? `${(debate.forecast.probability_outperform * 100).toFixed(1)}% vs ${debate.forecast.benchmark}`
                     : "Abstained"}
                 </span>
               </div>
-              <p className="text-sm font-semibold text-slate-100">{debate.forecast.headline}</p>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+              <p className="text-sm font-extrabold text-[#111111]">{debate.forecast.headline}</p>
+              {debate.forecast.target_range && (
+                <p className="text-xs font-bold text-[#111111]">
+                  20D Empirical Target Band: {debate.forecast.target_range.expected_return_low_pct}% to{" "}
+                  {debate.forecast.target_range.expected_return_high_pct}% (Price{" "}
+                  {formatINR(debate.forecast.target_range.target_price_low)} –{" "}
+                  {formatINR(debate.forecast.target_range.target_price_high)})
+                </p>
+              )}
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-medium text-[#5D6E1E]">
                 <span>Model: {debate.forecast.model_version}</span>
                 <span>Base Close: {formatINR(debate.forecast.base_stock_close)}</span>
                 <span>
@@ -283,60 +302,74 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
           )}
 
           {/* Consensus Judge Decision */}
-          <div className="rounded-xl border border-sky-500/35 bg-sky-500/5 p-5 space-y-4">
+          <div className="rounded-2xl border border-[#111111]/20 bg-[#F8F8F8] p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                  <Gavel className="h-4 w-4 text-sky-400" />
+                <h4 className="flex items-center gap-2 text-sm font-extrabold text-[#111111]">
+                  <Gavel className="h-4 w-4 text-[#5D6E1E]" />
                   Judge / Chief Research Officer Verdict
                 </h4>
-                <p className="mt-0.5 text-[11px] text-slate-400">
+                <p className="mt-0.5 text-[11px] font-medium text-[#595959]">
                   Gate: {debate.gate_summary.verified_claims}/{debate.gate_summary.total_agent_claims} agent claims verified ·{" "}
                   {debate.gate_summary.disagreements_preserved} disagreement(s) preserved · {debate.judge.model_info}
                 </p>
               </div>
               <span
-                className={`rounded-full border px-3 py-1 text-xs font-bold tracking-wide ${
-                  debate.judge.direction === "BULLISH"
-                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                    : debate.judge.direction === "BEARISH"
-                      ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
-                      : "border-slate-600 bg-slate-800 text-slate-200"
-                }`}
+                className={`rounded-full px-3.5 py-1 text-xs font-extrabold tracking-wide ${debate.judge.direction === "BULLISH"
+                  ? "bg-[#C4EB2B] text-[#111111] border border-[#849C28]"
+                  : debate.judge.direction === "BEARISH"
+                    ? "bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA]"
+                    : "bg-[#111111] text-[#FFFFFF]"
+                  }`}
               >
                 {debate.judge.direction}
               </span>
             </div>
 
-            <p className="text-sm leading-relaxed text-slate-100">{debate.judge.final_thesis}</p>
-            <p className="text-xs text-slate-300">
-              <strong className="text-slate-200">Judge Reasoning:</strong> {debate.judge.reasoning}
+            <p className="text-sm font-semibold leading-relaxed text-[#111111]">{debate.judge.final_thesis}</p>
+            <p className="text-xs text-[#5D6E1E]">
+              <strong className="text-[#111111]">Judge Reasoning:</strong> {debate.judge.reasoning}
             </p>
+            {debate.judge.degraded_agents && debate.judge.degraded_agents.length > 0 && (
+              <div className="rounded-xl border border-[#F59E0B] bg-[#FEF3C7] px-3 py-2 text-xs font-bold text-[#92400E]">
+                Degraded agent fallback recorded for: {debate.judge.degraded_agents.join(", ")}
+              </div>
+            )}
+            {debate.judge.weak_argument_challenges && debate.judge.weak_argument_challenges.length > 0 && (
+              <div className="rounded-xl border border-[#E5E5E5] bg-[#FFFFFF] p-3 text-xs space-y-1">
+                <p className="font-extrabold text-[#111111]">Weak Argument Challenges</p>
+                <ul className="list-disc pl-4 space-y-0.5 text-[#595959]">
+                  {debate.judge.weak_argument_challenges.map((wc, i) => (
+                    <li key={i}>{wc}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {/* Key Disagreements Preserved */}
             {debate.judge.key_disagreements.length > 0 && (
               <div className="space-y-2">
-                <h5 className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                <h5 className="flex items-center gap-1.5 text-xs font-extrabold text-[#92400E]">
                   <AlertTriangle className="h-3.5 w-3.5" />
                   Preserved Disagreements Between Agents
                 </h5>
                 <div className="space-y-2">
                   {debate.judge.key_disagreements.map((d, i) => (
-                    <div key={i} className="rounded-lg border border-slate-800 bg-slate-950/75 p-3 text-xs space-y-1.5">
+                    <div key={i} className="rounded-xl border border-[#E5E5E5] bg-[#FFFFFF] p-3.5 text-xs space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-200">{d.topic}</span>
-                        <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] uppercase text-amber-300">
+                        <span className="font-extrabold text-[#111111]">{d.topic}</span>
+                        <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#92400E]">
                           {d.status}
                         </span>
                       </div>
-                      <p className="text-emerald-300/90">
+                      <p className="text-[#5D6E1E]">
                         <strong>Bull:</strong> {d.bull_view}
                       </p>
-                      <p className="text-rose-300/90">
+                      <p className="text-[#B91C1C]">
                         <strong>Bear:</strong> {d.bear_view}
                       </p>
                       {d.quant_view && (
-                        <p className="text-sky-300/90">
+                        <p className="text-[#111111]">
                           <strong>Quant:</strong> {d.quant_view}
                         </p>
                       )}
@@ -347,17 +380,17 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
             )}
 
             <div className="grid gap-3 text-xs md:grid-cols-2">
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-                <p className="font-semibold text-slate-200">Areas of Agreement</p>
-                <ul className="mt-1.5 list-disc pl-4 space-y-1 text-slate-300">
+              <div className="rounded-xl border border-[#E5E5E5] bg-[#FFFFFF] p-3.5">
+                <p className="font-extrabold text-[#111111]">Areas of Agreement</p>
+                <ul className="mt-1.5 list-disc pl-4 space-y-1 text-[#595959]">
                   {debate.judge.areas_of_agreement.map((item, i) => (
                     <li key={i}>{item}</li>
                   ))}
                 </ul>
               </div>
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-                <p className="font-semibold text-slate-200">Unresolved Uncertainties</p>
-                <ul className="mt-1.5 list-disc pl-4 space-y-1 text-slate-300">
+              <div className="rounded-xl border border-[#E5E5E5] bg-[#FFFFFF] p-3.5">
+                <p className="font-extrabold text-[#111111]">Unresolved Uncertainties</p>
+                <ul className="mt-1.5 list-disc pl-4 space-y-1 text-[#595959]">
                   {debate.judge.unresolved_uncertainties.map((item, i) => (
                     <li key={i}>{item}</li>
                   ))}
@@ -366,12 +399,12 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
             </div>
 
             {debate.judge.rejected_claims.length > 0 && (
-              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-                <p className="flex items-center gap-1.5 font-semibold">
+              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs text-[#B91C1C]">
+                <p className="flex items-center gap-1.5 font-extrabold">
                   <ShieldAlert className="h-3.5 w-3.5" />
                   Claims Rejected by Validation Gate ({debate.judge.rejected_claims.length})
                 </p>
-                <ul className="mt-1 list-disc pl-4 space-y-0.5 text-rose-200/90">
+                <ul className="mt-1 list-disc pl-4 space-y-0.5 text-[#991B1B]">
                   {debate.judge.rejected_claims.map((rc, i) => (
                     <li key={i}>{rc}</li>
                   ))}
@@ -382,9 +415,9 @@ export function AgentDebatePanel({ runId, symbol }: Props) {
 
           {/* 3 Independent Agent Cards */}
           <div className="grid gap-4 lg:grid-cols-3">
-            {renderAgentCard(debate.bull, "emerald", TrendingUp)}
+            {renderAgentCard(debate.bull, "olive", TrendingUp)}
             {renderAgentCard(debate.bear, "rose", TrendingDown)}
-            {renderAgentCard(debate.quant, "sky", Activity)}
+            {renderAgentCard(debate.quant, "ink", Activity)}
           </div>
         </div>
       )}

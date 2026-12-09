@@ -6,7 +6,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
+from app.db.models import AuditLog
 from app.services.debate_service import DebateService
+from app.services.guardrails import FinancialGuardrailService
 from app.services.research_service import ResearchService
 
 router = APIRouter(prefix="/research", tags=["research"])
@@ -22,6 +24,32 @@ def get_research_service() -> ResearchService:
 
 def get_debate_service() -> DebateService:
     return DebateService()
+
+
+class GuardrailCheckRequest(BaseModel):
+    prompt: str = Field(..., min_length=2, max_length=2000)
+    symbol: str | None = Field(default=None, max_length=32)
+
+
+@router.post("/guardrails/check")
+async def check_financial_guardrail(
+    payload: GuardrailCheckRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    res = FinancialGuardrailService.evaluate_query(payload.prompt, symbol=payload.symbol)
+    if not res.allowed:
+        db.add(
+            AuditLog(
+                event_type="financial_guardrail_blocked",
+                severity="warning",
+                actor="guardrail_service",
+                symbol=payload.symbol.strip().upper() if payload.symbol else None,
+                message=res.refusal_reason or "Blocked non-educational prompt.",
+                details={"category": res.category, "prompt_preview": payload.prompt[:180]},
+            )
+        )
+        await db.commit()
+    return res.model_dump(mode="json")
 
 
 @router.post("/runs")

@@ -35,6 +35,9 @@ class NewsDiscoveryResult(BaseModel):
     articles: list[NewsArticleRecord] = Field(default_factory=list)
     feed_status: dict[str, str] = Field(default_factory=dict)
     duplicates_removed: int = 0
+    canonical_source_count: int = 0
+    syndication_clusters: list[dict[str, Any]] = Field(default_factory=list)
+    coordinated_burst_detected: bool = False
     retrieved_at: datetime
 
 
@@ -64,6 +67,44 @@ def _parse_pub_date(raw: str | None) -> datetime | None:
 
 def _normalize_title_key(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def _title_tokens(title: str) -> set[str]:
+    stops = {"the", "and", "for", "with", "from", "that", "this", "stock", "share", "shares", "ltd", "limited", "india"}
+    return {t for t in _normalize_title_key(title).split() if len(t) >= 3 and t not in stops}
+
+
+def detect_syndication_clusters(articles: list[NewsArticleRecord]) -> tuple[list[dict[str, Any]], bool]:
+    """Group wire-syndicated / near-identical headlines across publishers without losing distinct origins."""
+    clusters: list[dict[str, Any]] = []
+    assigned: set[int] = set()
+    for i, a in enumerate(articles):
+        if i in assigned:
+            continue
+        tok_i = _title_tokens(a.title)
+        group_pubs = [a.publisher]
+        group_titles = [a.title]
+        assigned.add(i)
+        for j in range(i + 1, len(articles)):
+            if j in assigned:
+                continue
+            tok_j = _title_tokens(articles[j].title)
+            if not tok_i or not tok_j:
+                continue
+            jaccard = len(tok_i & tok_j) / len(tok_i | tok_j)
+            if jaccard >= 0.58:
+                assigned.add(j)
+                group_pubs.append(articles[j].publisher)
+                group_titles.append(articles[j].title)
+        clusters.append(
+            {
+                "canonical_title": a.title,
+                "publishers": list(dict.fromkeys(group_pubs)),
+                "repeat_count": len(group_titles),
+            }
+        )
+    coordinated_burst = any(c["repeat_count"] >= 4 for c in clusters)
+    return clusters, coordinated_burst
 
 
 class NewsProvider:
@@ -286,12 +327,18 @@ class NewsProvider:
             reverse=True,
         )
 
+        final_articles = deduped[:20]
+        clusters, burst = detect_syndication_clusters(final_articles)
+
         return NewsDiscoveryResult(
             symbol=sym,
             query_terms=[sym, search_term],
-            articles=deduped[:20],
+            articles=final_articles,
             feed_status=feed_status,
             duplicates_removed=duplicates_removed,
+            canonical_source_count=len(clusters),
+            syndication_clusters=clusters,
+            coordinated_burst_detected=burst,
             retrieved_at=retrieved_at,
         )
 

@@ -27,6 +27,10 @@ class AgentReport(BaseModel):
     unresolved_questions: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     model_info: str = "deterministic_evidence_v1"
+    execution_mode: Literal["llm", "deterministic_no_credentials", "fallback_after_llm_error", "failed"] = (
+        "deterministic_no_credentials"
+    )
+    error_detail: str | None = None
     execution_ms: int = 0
 
 
@@ -46,11 +50,16 @@ class JudgeDecision(BaseModel):
     areas_of_agreement: list[str] = Field(default_factory=list)
     key_disagreements: list[DisagreementPoint] = Field(default_factory=list)
     strongest_arguments: list[str] = Field(default_factory=list)
+    weak_argument_challenges: list[str] = Field(default_factory=list)
     rejected_claims: list[str] = Field(default_factory=list)
     unresolved_uncertainties: list[str] = Field(default_factory=list)
     reasoning: str
     evidence_ids: list[str] = Field(default_factory=list)
     model_info: str = "deterministic_evidence_v1"
+    execution_mode: Literal["llm", "deterministic_no_credentials", "fallback_after_llm_error"] = (
+        "deterministic_no_credentials"
+    )
+    degraded_agents: list[str] = Field(default_factory=list)
     execution_ms: int = 0
 
 

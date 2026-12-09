@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import time
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -40,6 +41,17 @@ class NSEMarketDataProvider(MarketDataProvider):
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
+        self._ttl_cache: dict[str, tuple[float, Any]] = {}
+
+    def _cache_get(self, key: str, ttl_sec: float) -> Any | None:
+        entry = self._ttl_cache.get(key)
+        if entry and (time.monotonic() - entry[0]) <= ttl_sec:
+            return entry[1]
+        return None
+
+    def _cache_set(self, key: str, value: Any) -> Any:
+        self._ttl_cache[key] = (time.monotonic(), value)
+        return value
 
     async def _call_mcp_tool(self, server_url: str, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         payload = {
@@ -54,31 +66,38 @@ class NSEMarketDataProvider(MarketDataProvider):
         }
 
         last_err: Exception | None = None
-        for attempt in range(3):
-            try:
-                async with httpx.AsyncClient(timeout=self.settings.http_timeout_seconds) as client:
+        async with httpx.AsyncClient(
+            timeout=self.settings.http_timeout_seconds,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        ) as client:
+            for attempt in range(3):
+                try:
                     resp = await client.post(server_url, json=payload, headers=headers)
                     resp.raise_for_status()
                     body = resp.json()
-                if "error" in body:
-                    raise MCPClientError(f"MCP error from {tool_name}: {body['error']}")
-                result = body.get("result", {})
-                if result.get("isError"):
-                    msg = (result.get("content") or [{}])[0].get("text", "Unknown MCP tool error")
-                    raise MCPClientError(msg)
-                content = result.get("content") or []
-                if not content or "text" not in content[0]:
-                    raise MCPClientError(f"Empty content from {tool_name}")
-                return json.loads(content[0]["text"])
-            except (httpx.HTTPError, json.JSONDecodeError, MCPClientError) as exc:
-                last_err = exc
-                if attempt < 2:
-                    await asyncio.sleep(0.35 * (2**attempt))
+                    if "error" in body:
+                        raise MCPClientError(f"MCP error from {tool_name}: {body['error']}")
+                    result = body.get("result", {})
+                    if result.get("isError"):
+                        msg = (result.get("content") or [{}])[0].get("text", "Unknown MCP tool error")
+                        raise MCPClientError(msg)
+                    content = result.get("content") or []
+                    if not content or "text" not in content[0]:
+                        raise MCPClientError(f"Empty content from {tool_name}")
+                    return json.loads(content[0]["text"])
+                except (httpx.HTTPError, json.JSONDecodeError, MCPClientError) as exc:
+                    last_err = exc
+                    if attempt < 2:
+                        await asyncio.sleep(0.35 * (2**attempt))
 
         raise MCPClientError(f"{tool_name} failed after retries: {last_err}")
 
     async def _resolve_company_metadata(self, query: str) -> list[dict[str, str | None]]:
         """Dynamically resolve company names (e.g., 'Infosys') to NSE symbols without hardcoded lists."""
+        cache_key = f"meta:{query.strip().lower()}"
+        cached = self._cache_get(cache_key, ttl_sec=300.0)
+        if cached is not None:
+            return cached
         headers = {"User-Agent": "SignalDesk/0.1"}
         params = {"q": query, "quotesCount": 8, "newsCount": 0}
         try:
@@ -116,7 +135,7 @@ class NSEMarketDataProvider(MarketDataProvider):
                     "industry": q.get("industryDisp") or q.get("industry"),
                 }
             )
-        return resolved
+        return self._cache_set(cache_key, resolved) if resolved else []
 
     async def search_company(self, query: str) -> list[CompanySearchResult]:
         clean_q = query.strip()
@@ -397,6 +416,10 @@ class NSEMarketDataProvider(MarketDataProvider):
             )
 
     async def get_index_history(self, index_name: str = "NIFTY 50", months: int = 18) -> list[dict[str, Any]]:
+        cache_key = f"idx_hist:{index_name}:{months}"
+        cached = self._cache_get(cache_key, ttl_sec=600.0)
+        if cached is not None:
+            return cached
         bounded_months = max(1, min(months, 24))
         max_chunks = max(1, (bounded_months + 11) // 12)
         rows_by_date: dict[str, dict[str, Any]] = {}
@@ -420,7 +443,10 @@ class NSEMarketDataProvider(MarketDataProvider):
             if not next_end or next_end == cursor_end or not data:
                 break
             cursor_end = next_end
-        return [rows_by_date[d] for d in sorted(rows_by_date.keys())]
+        out = [rows_by_date[d] for d in sorted(rows_by_date.keys())]
+        if out:
+            self._cache_set(cache_key, out)
+        return out
 
     async def get_index_data(self, index_name: str = "NIFTY 50") -> IndexQuote | None:
         fetched_at = datetime.now(timezone.utc)

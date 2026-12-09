@@ -88,6 +88,8 @@ class ClaimCandidate(BaseModel):
     units: str | None = None
     reporting_period: str | None = None
     expected_assertions: dict[str, Any] = Field(default_factory=dict)
+    verify_text_grounding: bool = False
+    auxiliary_grounded_numbers: list[float] = Field(default_factory=list)
 
 
 class ValidatedClaimDTO(BaseModel):
@@ -135,10 +137,70 @@ def _value_present_in_evidence(val: float, ev_list: list[EvidenceRecordDTO]) -> 
             tol = max(0.05, abs(num) * 1e-4)
             if abs(num - val) <= tol:
                 return True
-        # Also allow matching formatted numbers in exact_excerpt
-        if str(round(val, 2)) in ev.exact_excerpt or str(int(round(val))) in ev.exact_excerpt:
+        # Also allow matching formatted numbers (including comma-formatted) in exact_excerpt
+        plain_2 = str(round(val, 2))
+        comma_2 = f"{val:,.2f}"
+        plain_int = str(int(round(val)))
+        comma_int = f"{int(round(val)):,}"
+        if any(s in ev.exact_excerpt for s in (plain_2, comma_2, plain_int, comma_int)):
             return True
     return False
+
+
+def _value_derivable_from_evidence(val: float, ev_list: list[EvidenceRecordDTO]) -> bool:
+    """Check if val matches any direct ratio, pct_change, difference, or sum of numbers inside cited evidence."""
+    nums: list[float] = []
+    for ev in ev_list:
+        nums.extend(_flatten_numeric_values(ev.structured_data))
+    # Cap pairwise scan for performance
+    nums = nums[:40]
+    for i, a in enumerate(nums):
+        for j, b in enumerate(nums):
+            if i == j:
+                continue
+            candidates = [a - b, a + b]
+            if abs(b) > 1e-9:
+                candidates.extend([a / b, (a / b) * 100.0, ((a - b) / b) * 100.0])
+            for c in candidates:
+                tol = max(0.08, abs(c) * 1e-3)
+                if abs(c - val) <= tol:
+                    return True
+    return False
+
+
+def _extract_material_claim_numbers(claim_text: str) -> list[float]:
+    """Extract quantitative financial numbers from free-form agent claims while skipping date/window/count tags."""
+    scrubbed = claim_text or ""
+    # Remove ISO dates (2026-09-30), calendar years (2015-2035), NIFTY 50, window tags (20D, 3M, 52W, 20-day)
+    scrubbed = re.sub(r"\b20[1-3]\d-\d{2}-\d{2}\b", " ", scrubbed)
+    scrubbed = re.sub(r"\b(?:19|20)\d{2}\b", " ", scrubbed)
+    scrubbed = re.sub(r"\bnifty\s*50\b", " ", scrubbed, flags=re.I)
+    scrubbed = re.sub(r"\b(?:sma|ema|rsi)[-_]?\d+\b", " ", scrubbed, flags=re.I)
+    scrubbed = re.sub(r"\b\d+\s*[- ]?\s*(?:d|day|days|w|wk|week|weeks|m|mo|month|months|yr|year|years|q|quarter)\b", " ", scrubbed, flags=re.I)
+    scrubbed = re.sub(r"\b\d+\s+(?:article|articles|chunk|chunks|filing|filings|action|actions|record|records|source|sources|publisher|publishers|item|items)\b", " ", scrubbed, flags=re.I)
+
+    extracted: list[float] = []
+    for raw in re.findall(r"[+-]?\d[\d,]*(?:\.\d+)?", scrubbed):
+        cleaned = raw.replace(",", "")
+        try:
+            extracted.append(float(cleaned))
+        except ValueError:
+            continue
+    return extracted
+
+
+def _claim_has_lexical_grounding(claim_text: str, ev_list: list[EvidenceRecordDTO]) -> bool:
+    stops = {
+        "the", "and", "for", "with", "that", "this", "from", "shows", "company",
+        "stock", "price", "market", "latest", "nse", "report", "reported", "evidence",
+        "supports", "remains", "above", "below", "against", "over", "between",
+    }
+    claim_kw = {w for w in re.findall(r"[a-z]{3,}", (claim_text or "").lower()) if w not in stops}
+    if not claim_kw:
+        return True
+    ev_blob = " ".join(f"{ev.document_title} {ev.section or ''} {ev.exact_excerpt}" for ev in ev_list).lower()
+    ev_kw = set(re.findall(r"[a-z]{3,}", ev_blob))
+    return len(claim_kw & ev_kw) >= 1
 
 
 def _recompute_formula(op: str, inputs: dict[str, Any]) -> float | None:
@@ -348,6 +410,33 @@ class ClaimValidator:
                     reporting_period=candidate.reporting_period,
                     verification_status="UNVERIFIED",
                     validation_notes=f"Unverified: assertion '{key}={expected}' not confirmed in cited evidence.",
+                )
+
+        # 4. Quantitative text-grounding verification for agent-generated claims
+        if candidate.verify_text_grounding:
+            mat_nums = _extract_material_claim_numbers(candidate.claim_text)
+            aux_nums = candidate.auxiliary_grounded_numbers
+            unmatched_claim_nums = [
+                n
+                for n in mat_nums
+                if not _value_present_in_evidence(n, cited)
+                and not _value_derivable_from_evidence(n, cited)
+                and not any(abs(a - n) <= max(0.05, abs(a) * 1e-4) for a in aux_nums)
+            ]
+            if unmatched_claim_nums:
+                return ValidatedClaimDTO(
+                    claim_text=candidate.claim_text,
+                    claim_type=candidate.claim_type,
+                    evidence_ids=candidate.evidence_ids,
+                    citations=citations,
+                    units=candidate.units,
+                    reporting_period=candidate.reporting_period,
+                    verification_status="HALLUCINATION",
+                    is_hallucination=True,
+                    validation_notes=(
+                        f"Rejected (Hallucination): numerical figure(s) {unmatched_claim_nums} not grounded "
+                        f"in cited evidence {', '.join(candidate.evidence_ids)}."
+                    ),
                 )
 
         return ValidatedClaimDTO(

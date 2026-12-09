@@ -40,6 +40,12 @@ JUDGE_SYSTEM_PROMPT = (
 
 
 def _find_evidence_by_type(brief: EvidenceBrief, source_type: str) -> list[dict[str, Any]]:
+    if source_type == "exchange_filing":
+        return [
+            ev
+            for ev in brief.evidence_records
+            if ev.get("source_type") in {"exchange_filing", "sec_filing", "regulatory_release"}
+        ]
     return [ev for ev in brief.evidence_records if ev.get("source_type") == source_type]
 
 
@@ -66,10 +72,16 @@ class MultiAgentResearcher:
         if llm_res is not None:
             llm_res.agent = "bull_researcher"
             llm_res.model_info = self.llm.model_label()
+            llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res
 
         report = self._deterministic_bull(brief)
+        if self.llm.last_error:
+            report.execution_mode = "fallback_after_llm_error"
+            report.error_detail = self.llm.last_error
+        else:
+            report.execution_mode = "deterministic_no_credentials"
         report.execution_ms = int((time.perf_counter() - t0) * 1000)
         return report
 
@@ -83,10 +95,16 @@ class MultiAgentResearcher:
         if llm_res is not None:
             llm_res.agent = "bear_researcher"
             llm_res.model_info = self.llm.model_label()
+            llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res
 
         report = self._deterministic_bear(brief)
+        if self.llm.last_error:
+            report.execution_mode = "fallback_after_llm_error"
+            report.error_detail = self.llm.last_error
+        else:
+            report.execution_mode = "deterministic_no_credentials"
         report.execution_ms = int((time.perf_counter() - t0) * 1000)
         return report
 
@@ -100,10 +118,16 @@ class MultiAgentResearcher:
         if llm_res is not None:
             llm_res.agent = "quant_researcher"
             llm_res.model_info = self.llm.model_label()
+            llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res
 
         report = self._deterministic_quant(brief)
+        if self.llm.last_error:
+            report.execution_mode = "fallback_after_llm_error"
+            report.error_detail = self.llm.last_error
+        else:
+            report.execution_mode = "deterministic_no_credentials"
         report.execution_ms = int((time.perf_counter() - t0) * 1000)
         return report
 
@@ -131,10 +155,12 @@ class MultiAgentResearcher:
         if llm_res is not None:
             llm_res.agent = "judge_agent"
             llm_res.model_info = self.llm.model_label()
+            llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res
 
         decision = self._deterministic_judge(brief, bull, bear, quant)
+        decision.execution_mode = "fallback_after_llm_error" if self.llm.last_error else "deterministic_no_credentials"
         decision.execution_ms = int((time.perf_counter() - t0) * 1000)
         return decision
 
@@ -619,6 +645,18 @@ class MultiAgentResearcher:
             dict.fromkeys([*bull.unresolved_questions, *bear.unresolved_questions, *quant.unresolved_questions])
         )[:4]
 
+        challenges: list[str] = []
+        for rep in (bull, bear, quant):
+            if rep.execution_mode == "failed":
+                challenges.append(f"{rep.role} did not complete ({rep.error_detail or 'execution error'}); verdict excludes missing leg.")
+            for arg in rep.arguments:
+                if arg.confidence < 0.65:
+                    challenges.append(
+                        f"Low-conviction [{rep.role}] claim challenged ({int(arg.confidence * 100)}%): {arg.claim}"
+                    )
+                if not arg.evidence_ids:
+                    challenges.append(f"Unsupported [{rep.role}] claim lacks EV_xxx citation: {arg.claim}")
+
         return JudgeDecision(
             direction=direction,
             final_thesis=(
@@ -630,6 +668,7 @@ class MultiAgentResearcher:
             areas_of_agreement=agreements,
             key_disagreements=disagreements,
             strongest_arguments=strongest,
+            weak_argument_challenges=challenges[:6],
             rejected_claims=[],
             unresolved_uncertainties=uncertainties,
             reasoning=(

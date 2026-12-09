@@ -10,12 +10,10 @@ from app.db.models import AuditLog, Company, HistoricalPrice, MarketObservation
 from app.providers.base import (
     CompanyProfile,
     CompanySearchResult,
-    CorporateAction,
     HistoricalSeries,
     IndexQuote,
     MarketBreadth,
     MarketDataProvider,
-    MarketMover,
     MarketQuote,
 )
 

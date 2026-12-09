@@ -1,10 +1,10 @@
 import re
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from app.providers.filings_provider import FilingDocumentRecord
-from app.providers.news_provider import NewsArticleRecord
+from app.providers.news_provider import NewsArticleRecord, detect_syndication_clusters
 from app.services.security_guard import SecurityGuard, SecurityScanResult
 
 ClassificationLabel = Literal[
@@ -15,8 +15,48 @@ ClassificationLabel = Literal[
     "Suspicious / potentially manipulated",
 ]
 
-MACRO_KEYWORDS = {"rbi", "repo rate", "reserve bank", "sebi", "budget", "gdp", "inflation", "monetary policy", "mpc", "fed"}
-RUMOUR_RED_FLAGS = {"fraud", "scam", "insolvency", "bankrupt", "defaulted", "secretly resigned", "accounting manipulation", "whatsapp", "leaked", "rumour", "rumor", "unconfirmed"}
+MACRO_KEYWORDS = (
+    "rbi",
+    "repo rate",
+    "mpc",
+    "monetary policy",
+    "sebi",
+    "cpi",
+    "inflation",
+    "gst",
+    "budget",
+    "fed",
+)
+
+RUMOUR_RED_FLAGS = (
+    "rumour",
+    "rumor",
+    "unconfirmed",
+    "allegedly",
+    "anonymous tip",
+    "whatsapp",
+    "telegram",
+    "leaked",
+    "fraud",
+    "raid",
+    "secretly",
+)
+
+MACRO_ACTION_TOKENS = {"hike", "hikes", "raised", "raises", "cut", "cuts", "reduced", "unchanged", "hold", "holds", "emergency", "bps", "basis"}
+
+
+def _extract_keywords(text: str) -> set[str]:
+    stops = {
+        "the", "and", "for", "with", "that", "this", "from", "have", "will", "been",
+        "are", "was", "were", "into", "over", "under", "about", "today", "news",
+        "stock", "shares", "share", "price", "market", "company", "limited", "india",
+    }
+    words = re.findall(r"[a-z]{3,}", (text or "").lower())
+    return {w for w in words if w not in stops}
+
+
+def _extract_numeric_tokens(text: str) -> set[str]:
+    return set(re.findall(r"\b\d+(?:\.\d+)?\b", text or ""))
 
 
 class RumourVerificationResult(BaseModel):
@@ -24,6 +64,7 @@ class RumourVerificationResult(BaseModel):
     primary_source_available: bool
     independent_corroboration_count: int
     corroborating_publishers: list[str] = Field(default_factory=list)
+    syndicated_clusters_detected: int = 0
     dates_and_numbers_consistent: bool
     company_or_macro_match: bool
     contradiction_details: list[str] = Field(default_factory=list)
@@ -31,18 +72,8 @@ class RumourVerificationResult(BaseModel):
     reasoning: str
 
 
-def _extract_keywords(text: str) -> set[str]:
-    stop = {
-        "the", "and", "for", "with", "that", "this", "from", "into", "amid", "over", "after",
-        "before", "about", "under", "company", "stock", "share", "shares", "limited", "india",
-        "breaking", "alert", "report", "says", "rumour", "rumor",
-    }
-    words = {w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in stop}
-    return words
-
-
 class RumourVerifier:
-    """Five-point verification against primary filings, independent news, and financial consistency (PRD FR-06)."""
+    """PRD FR-06 / Section 16 rumour corroboration, anti-syndication, and primary verification engine."""
 
     @staticmethod
     def verify(
@@ -51,6 +82,9 @@ class RumourVerifier:
         company_name: str,
         shock_text: str,
         source_url: str | None,
+        source_url_verified: bool = False,
+        source_url_text: str | None = None,
+        source_url_reason: str | None = None,
         filings: list[FilingDocumentRecord],
         news_articles: list[NewsArticleRecord],
         allowed_filing_domains: list[str],
@@ -76,76 +110,128 @@ class RumourVerifier:
             )
 
         clean_lower = scan.sanitized_text.lower()
-        comp_tokens = [t.lower() for t in re.findall(r"[a-z]{3,}", company_name or sym) if t.lower() not in {"limited", "ltd", "india"}]
+        comp_tokens = [
+            t.lower()
+            for t in re.findall(r"[a-z]{3,}", company_name or sym)
+            if t.lower() not in {"limited", "ltd", "india"}
+        ]
         is_macro = any(k in clean_lower for k in MACRO_KEYWORDS)
         mentions_company = (sym.lower() in clean_lower) or any(t in clean_lower for t in comp_tokens)
         company_or_macro_match = is_macro or mentions_company
 
-        # Check 2: Primary source check (explicit official domain URL or matching NSE filing text)
-        primary_url_ok = False
-        if source_url:
-            url_check = SecurityGuard.validate_external_url(source_url, allowed_domains=[*allowed_filing_domains, "rbi.org.in", "www.rbi.org.in", "sebi.gov.in", "www.sebi.gov.in"])
-            primary_url_ok = url_check.allowed
-
         claim_kw = _extract_keywords(scan.sanitized_text)
+        claim_nums = _extract_numeric_tokens(scan.sanitized_text)
+
+        # Check 2: Primary source check — MUST actually fetch & verify content of allowlisted URL or match official filing!
+        primary_url_ok = False
+        url_reject_reason: str | None = None
+        if source_url:
+            url_check = SecurityGuard.validate_external_url(source_url, allowed_domains=allowed_filing_domains)
+            if not url_check.allowed:
+                url_reject_reason = url_check.reason
+            elif source_url_verified and source_url_text:
+                fetched_kw = _extract_keywords(source_url_text)
+                fetched_nums = _extract_numeric_tokens(source_url_text)
+                kw_match = len(claim_kw & fetched_kw) >= 2
+                num_ok = (not claim_nums) or bool(claim_nums & fetched_nums)
+                if kw_match and num_ok:
+                    primary_url_ok = True
+                else:
+                    url_reject_reason = (
+                        "Fetched primary URL content does not confirm the specific claim keywords or numbers."
+                    )
+            else:
+                url_reject_reason = source_url_reason or "Supplied primary URL could not be verified with HTTP 200 content match."
+
         primary_filing_match = False
         for f in filings:
-            f_kw = _extract_keywords(f.title + " " + " ".join(c.excerpt for c in f.chunks[:3]))
-            if len(claim_kw & f_kw) >= 2:
+            f_text = f.title + " " + " ".join(c.excerpt for c in f.chunks[:3])
+            f_kw = _extract_keywords(f_text)
+            f_nums = _extract_numeric_tokens(f_text)
+            shared_kw = claim_kw & f_kw
+            # Require stronger match when claim states specific figures
+            if is_macro:
+                shared_actions = (claim_kw & MACRO_ACTION_TOKENS) & f_kw
+                nums_ok = (not claim_nums) or bool(claim_nums & f_nums)
+                if len(shared_kw) >= 3 and (shared_actions or len(claim_kw & f_kw) >= 4) and nums_ok:
+                    primary_filing_match = True
+                    break
+            elif len(shared_kw) >= 3 and ((not claim_nums) or bool(claim_nums & f_nums)):
                 primary_filing_match = True
                 break
 
         primary_available = primary_url_ok or primary_filing_match
 
-        # Check 3: Independent credible news corroboration (distinct publishers sharing >=2 claim keywords)
+        # Check 3: Independent credible news corroboration (cluster syndicated headlines so reprints count once)
+        matching_articles: list[NewsArticleRecord] = []
+        for art in news_articles:
+            art_text = f"{art.title} {art.snippet}"
+            art_kw = _extract_keywords(art_text)
+            art_nums = _extract_numeric_tokens(art_text)
+            overlap = claim_kw & art_kw
+            nums_consistent = (not claim_nums) or bool(claim_nums & art_nums)
+            if is_macro:
+                action_overlap = (claim_kw & MACRO_ACTION_TOKENS) & art_kw
+                if len(overlap) >= 3 and (action_overlap or len(overlap) >= 4) and nums_consistent:
+                    matching_articles.append(art)
+            elif len(overlap) >= 2 and nums_consistent:
+                matching_articles.append(art)
+
+        # Deduplicate publishers AND group near-identical syndicated stories cleanly
+        syn_clusters, _ = detect_syndication_clusters(matching_articles)
         corroborating_pubs: list[str] = []
         seen_pubs: set[str] = set()
-        for art in news_articles:
-            art_kw = _extract_keywords(f"{art.title} {art.snippet}")
-            overlap = claim_kw & art_kw
-            if len(overlap) >= 2 or (is_macro and any(mk in art.title.lower() for mk in ("rbi", "rate", "mpc", "repo"))):
-                pub_norm = art.publisher.strip().lower()
-                if pub_norm not in seen_pubs:
-                    seen_pubs.add(pub_norm)
-                    corroborating_pubs.append(art.publisher)
+        for art in matching_articles:
+            pub_norm = art.publisher.strip().lower()
+            if pub_norm not in seen_pubs:
+                seen_pubs.add(pub_norm)
+                corroborating_pubs.append(art.publisher)
+
+        # Effective independent story count caps syndicated identical copies per unique narrative cluster
+        syndicated_count = sum(1 for c in syn_clusters if c["repeat_count"] > 1)
+        effective_independent_count = len(syn_clusters) if syn_clusters else len(corroborating_pubs)
 
         # Check 4: Consistency against live market data / rumour red flags
         contradictions: list[str] = []
-        # Check if claim asserts stock crashed/halted/delisted when live quote shows normal trading
-        if quote_price and quote_price > 0 and any(w in clean_lower for w in ("delisted", "trading suspended", "stock at zero", "bankrupt")):
+        if quote_price and quote_price > 0 and any(
+            w in clean_lower for w in ("delisted", "trading suspended", "stock at zero", "bankrupt")
+        ):
             contradictions.append(
                 f"Live NSE MCP quote shows active trading for {sym} at ₹{quote_price:,.2f}, contradicting suspension/delisting claim."
             )
+        if url_reject_reason and source_url:
+            contradictions.append(f"Source URL unverified: {url_reject_reason}")
 
-        # Detect unverified fraud/rumour language lacking primary or multi-source confirmation
         has_rumour_red_flag = any(rf in clean_lower for rf in RUMOUR_RED_FLAGS)
-
-        dates_consistent = len(contradictions) == 0
+        dates_consistent = len([c for c in contradictions if "contradicting" in c.lower()]) == 0
 
         # Check 5: Assign PRD FR-06 Classification
-        if contradictions:
+        if not dates_consistent:
             classification: ClassificationLabel = "Contradicted"
             reasoning = "; ".join(contradictions)
         elif primary_available and not has_rumour_red_flag:
             classification = "Verified"
-            reasoning = "Confirmed by primary exchange/regulatory source with consistent market data."
-        elif len(corroborating_pubs) >= 2 and not has_rumour_red_flag:
+            reasoning = "Confirmed by verified primary exchange/regulatory source with consistent market data."
+        elif effective_independent_count >= 2 and len(corroborating_pubs) >= 2 and not has_rumour_red_flag:
             classification = "Corroborated"
-            reasoning = f"Corroborated by {len(corroborating_pubs)} independent publishers ({', '.join(corroborating_pubs[:4])})."
-        elif has_rumour_red_flag and not primary_available and len(corroborating_pubs) < 2:
+            reasoning = (
+                f"Corroborated across {len(corroborating_pubs)} distinct publishers "
+                f"({effective_independent_count} independent story clusters: {', '.join(corroborating_pubs[:4])})."
+            )
+        elif has_rumour_red_flag and not primary_available and effective_independent_count < 2:
             classification = "Unverified"
             reasoning = (
-                "Unverified rumour or allegation: no primary NSE/SEBI/company filing found and insufficient independent corroboration. "
-                "Not accepted as confirmed fact."
+                "Unverified rumour or allegation: no verified primary NSE/SEBI/RBI/company filing found "
+                "and insufficient independent corroboration. Not accepted as confirmed fact."
             )
-        elif primary_available and len(corroborating_pubs) >= 1:
+        elif primary_available and effective_independent_count >= 1:
             classification = "Verified"
-            reasoning = "Confirmed by primary source and corroborated by news coverage."
+            reasoning = "Confirmed by primary source and corroborated by independent news coverage."
         else:
             classification = "Unverified"
             reasoning = (
-                "Insufficient primary or multi-source corroboration in live NSE filings and retrieved news. "
-                "Treated as unverified until confirmed."
+                "Insufficient primary or multi-source confirmation (single, syndicated, unverified, or URL-mismatch claim). "
+                + (f"Note: {url_reject_reason}" if url_reject_reason else "Treated conservatively as Unverified.")
             )
 
         return RumourVerificationResult(
@@ -153,10 +239,10 @@ class RumourVerifier:
             primary_source_available=primary_available,
             independent_corroboration_count=len(corroborating_pubs),
             corroborating_publishers=corroborating_pubs[:8],
+            syndicated_clusters_detected=syndicated_count,
             dates_and_numbers_consistent=dates_consistent,
             company_or_macro_match=company_or_macro_match,
             contradiction_details=contradictions,
             security_scan=scan,
             reasoning=reasoning,
         )
-

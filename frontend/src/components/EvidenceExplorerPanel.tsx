@@ -46,20 +46,20 @@ export function EvidenceExplorerPanel() {
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-100">
-              <FileSearch className="h-5 w-5 text-sky-400" />
+            <h2 className="flex items-center gap-2 text-lg font-extrabold text-[#111111]">
+              <FileSearch className="h-5 w-5 text-[#5D6E1E]" />
               Evidence Explorer
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[#595959]">
               Inspect exact source excerpts, SHA-256 document hashes, page numbers, URLs, and retrieval timestamps.
             </p>
           </div>
           {runQuery.data && (
-            <span className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-300">
-              Run: <strong>{runQuery.data.symbol}</strong> ({runQuery.data.evidence.length} records)
+            <span className="rounded-full border border-[#E5E5E5] bg-[#F8F8F8] px-3.5 py-1 text-xs font-bold text-[#111111]">
+              Run: <span className="text-[#5D6E1E]">{runQuery.data.symbol}</span> ({runQuery.data.evidence.length} records)
             </span>
           )}
         </div>
@@ -67,8 +67,12 @@ export function EvidenceExplorerPanel() {
         <div className="mt-4 flex flex-col gap-3 sm:flex-row">
           <form onSubmit={handleSearch} className="flex flex-1 gap-2">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <label htmlFor="evidence-search-input" className="sr-only">
+                Search retrieved evidence excerpts
+              </label>
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595959]" aria-hidden="true" />
               <input
+                id="evidence-search-input"
                 type="text"
                 value={query}
                 onChange={(e) => {
@@ -76,34 +80,41 @@ export function EvidenceExplorerPanel() {
                   if (!e.target.value.trim()) setSubmittedQuery("");
                 }}
                 placeholder="Semantic / keyword search across retrieved evidence chunks…"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                className="w-full rounded-full border border-[#8E8E8E] bg-[#FFFFFF] py-2 pl-10 pr-4 text-sm text-[#111111] placeholder-[#595959] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
               />
             </div>
             <button
               type="submit"
-              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+              className="rounded-full bg-[#111111] px-5 py-2 text-xs font-bold text-[#FFFFFF] hover:bg-[#5D6E1E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
             >
               Search
             </button>
           </form>
 
+          <label htmlFor="evidence-source-filter" className="sr-only">
+            Filter evidence by source type
+          </label>
           <select
+            id="evidence-source-filter"
             value={sourceFilter}
             onChange={(e) => setSourceFilter(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+            className="rounded-full border border-[#8E8E8E] bg-[#FFFFFF] px-4 py-2 text-xs font-bold text-[#111111] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
           >
             <option value="all">All Sources</option>
-            <option value="market_data">Market Data (NSE MCP)</option>
+            <option value="market_data">Market Quotes</option>
             <option value="financial_statement">Financial Statements</option>
             <option value="exchange_filing">Exchange Filings (PDF)</option>
+            <option value="sec_filing">SEC EDGAR Filings (20-F / 6-K)</option>
+            <option value="regulatory_release">Regulatory Releases (RBI / SEBI)</option>
             <option value="news_article">News Articles</option>
           </select>
         </div>
       </div>
 
       {!effectiveRunId && (
-        <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 p-10 text-center text-sm text-slate-400">
-          Run research on a company first from <strong>Explore Stocks</strong> or <strong>AI Research</strong> to inspect its hashed evidence records.
+        <div className="rounded-2xl border-2 border-dashed border-[#8E8E8E]/50 bg-[#FFFFFF] p-10 text-center text-sm text-[#595959]">
+          Run research on a company first from <strong className="text-[#111111]">Explore Stocks</strong> or{" "}
+          <strong className="text-[#111111]">AI Research</strong> to inspect its hashed evidence records.
         </div>
       )}
 
@@ -112,28 +123,32 @@ export function EvidenceExplorerPanel() {
           {filteredItems.map((ev) => {
             const highlighted = selectedEvidenceCode === ev.evidence_code;
             return (
-              <div
+              <article
                 key={ev.id}
-                onClick={() => inspectEvidence(ev.evidence_code)}
-                className={`rounded-xl border p-4 text-xs transition ${
+                className={`rounded-2xl border p-4 text-xs shadow-xs transition ${
                   highlighted
-                    ? "border-sky-500 bg-sky-500/10"
-                    : "border-slate-800 bg-slate-900/70 hover:border-slate-700"
+                    ? "border-2 border-[#111111] bg-[#C4EB2B]/20"
+                    : "border-[#E5E5E5] bg-[#FFFFFF] hover:border-[#849C28]"
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-sky-500/15 px-2 py-0.5 font-mono font-semibold text-sky-300">
+                    <button
+                      type="button"
+                      onClick={() => inspectEvidence(ev.evidence_code)}
+                      aria-pressed={highlighted}
+                      className="rounded-full bg-[#111111] px-2.5 py-0.5 font-mono font-bold text-[#C4EB2B] hover:bg-[#5D6E1E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
+                    >
                       {ev.evidence_code}
-                    </span>
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
+                    </button>
+                    <span className="rounded-full bg-[#E5E5E5] px-2.5 py-0.5 font-semibold text-[#111111]">
                       {ev.source_type}
                     </span>
-                    <span className="font-semibold text-slate-200">{ev.publisher}</span>
-                    {ev.page_number && <span className="text-slate-400">Page {ev.page_number}</span>}
-                    {ev.section && <span className="text-slate-400">· {ev.section}</span>}
+                    <span className="font-bold text-[#111111]">{ev.publisher}</span>
+                    {ev.page_number && <span className="text-[#595959]">Page {ev.page_number}</span>}
+                    {ev.section && <span className="text-[#595959]">· {ev.section}</span>}
                     {ev.score !== undefined && (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-300">
+                      <span className="rounded-full bg-[#C4EB2B] px-2 py-0.5 font-mono font-bold text-[#111111]">
                         Match: {ev.score}
                       </span>
                     )}
@@ -142,27 +157,27 @@ export function EvidenceExplorerPanel() {
                     href={ev.document_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-sky-300 hover:underline"
+                    className="inline-flex items-center gap-1 font-bold text-[#5D6E1E] hover:text-[#111111] hover:underline"
                   >
                     Source URL <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
 
-                <p className="mt-2 font-medium text-slate-100">{ev.document_title}</p>
-                <blockquote className="mt-2 rounded-lg border-l-2 border-sky-500/50 bg-slate-950/80 p-3 text-slate-300 leading-relaxed">
+                <p className="mt-2.5 text-sm font-bold text-[#111111]">{ev.document_title}</p>
+                <blockquote className="mt-2 rounded-xl border-l-4 border-[#C4EB2B] bg-[#F8F8F8] p-3 text-[#111111] leading-relaxed">
                   {ev.exact_excerpt}
                 </blockquote>
 
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium text-[#595959]">
                   <span className="inline-flex items-center gap-1 font-mono">
-                    <Hash className="h-3 w-3" />
+                    <Hash className="h-3 w-3 text-[#5D6E1E]" aria-hidden="true" />
                     SHA-256: {ev.document_hash.slice(0, 16)}…
                   </span>
                   {ev.reporting_period && <span>Period: {ev.reporting_period}</span>}
                   {ev.published_at && <span>Published: {formatTimestamp(ev.published_at)}</span>}
                   <span>Retrieved: {formatTimestamp(ev.retrieved_at)}</span>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
@@ -170,4 +185,3 @@ export function EvidenceExplorerPanel() {
     </div>
   );
 }
-

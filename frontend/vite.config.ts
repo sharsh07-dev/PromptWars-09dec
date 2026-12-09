@@ -15,8 +15,8 @@ export default defineConfig({
         short_name: "SignalDesk",
         description:
           "Evidence-first Indian equity research, multi-agent debate, calibrated forecasts, and paper portfolio.",
-        theme_color: "#020617",
-        background_color: "#020617",
+        theme_color: "#C4EB2B",
+        background_color: "#F8F8F8",
         display: "standalone",
         start_url: "/",
         icons: [
@@ -62,6 +62,17 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "react-vendor": ["react", "react-dom", "@tanstack/react-query", "zustand"],
+          charts: ["recharts"],
+          icons: ["lucide-react"],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

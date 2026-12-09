@@ -132,13 +132,26 @@ export interface GlossaryTerm {
   plain_meaning: string;
 }
 
+export interface LocalizedSummary {
+  language: string;
+  headline: string;
+  what_happened: string[];
+  why_it_matters: string[];
+  what_the_risks_are: string[];
+  what_remains_uncertain: string[];
+  educational_disclosure: string;
+}
+
 export interface BeginnerExplanation {
   headline: string;
   what_happened: string[];
   why_it_matters: string[];
   what_the_risks_are: string[];
   what_remains_uncertain: string[];
+  verified_facts?: string[];
+  assumptions_and_opinions?: string[];
   glossary: GlossaryTerm[];
+  translations?: Record<string, LocalizedSummary>;
   educational_disclosure: string;
 }
 
@@ -216,6 +229,8 @@ export interface AgentReport {
   unresolved_questions: string[];
   assumptions: string[];
   model_info: string;
+  execution_mode?: string;
+  error_detail?: string | null;
   execution_ms: number;
 }
 
@@ -235,11 +250,14 @@ export interface JudgeDecision {
   areas_of_agreement: string[];
   key_disagreements: DisagreementPoint[];
   strongest_arguments: string[];
+  weak_argument_challenges?: string[];
   rejected_claims: string[];
   unresolved_uncertainties: string[];
   reasoning: string;
   evidence_ids: string[];
   model_info: string;
+  execution_mode?: string;
+  degraded_agents?: string[];
   execution_ms: number;
 }
 
@@ -269,12 +287,26 @@ export interface WalkForwardMetrics {
   calibration_bins: CalibrationBin[];
 }
 
+export interface TargetRange {
+  expected_return_low_pct: number;
+  expected_return_mid_pct: number;
+  expected_return_high_pct: number;
+  expected_excess_return_low_pct: number;
+  expected_excess_return_mid_pct: number;
+  expected_excess_return_high_pct: number;
+  target_price_low: number | null;
+  target_price_mid: number | null;
+  target_price_high: number | null;
+  basis: string;
+}
+
 export interface ForecastRecord {
   forecast_id: string;
   run_id: string | null;
   symbol: string;
   direction: "OUTPERFORM" | "UNDERPERFORM" | "ABSTAINED";
   probability_outperform: number | null;
+  target_range?: TargetRange | null;
   benchmark: string;
   horizon_trading_days: number;
   horizon_label: string;

@@ -101,3 +101,19 @@ export interface AllocationResponse {
   portfolio: PortfolioSummary;
 }
 
+export interface PortfolioStressResult {
+  scenario: string;
+  market_drop_pct: number;
+  sector_filter: string | null;
+  affected_symbols: string[];
+  baseline_equity: number;
+  stressed_equity: number;
+  equity_change: number;
+  baseline_drawdown_pct: number;
+  stressed_drawdown_pct: number;
+  drawdown_limit_pct: number;
+  drawdown_guard_triggered: boolean;
+  new_buy_allowed_under_stress: boolean;
+  stress_gate_message: string;
+}
+

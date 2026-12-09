@@ -9,10 +9,10 @@ import {
   Wallet,
   XCircle,
 } from "lucide-react";
-import { getPortfolio, proposePortfolioAllocation, resetPortfolio } from "../lib/api";
+import { getPortfolio, proposePortfolioAllocation, resetPortfolio, stressTestPortfolio } from "../lib/api";
 import { formatINR, formatNumber, formatTimestamp } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
-import type { AllocationResponse } from "../types/portfolio";
+import type { AllocationResponse, PortfolioStressResult } from "../types/portfolio";
 
 export function PaperPortfolioPanel() {
   const queryClient = useQueryClient();
@@ -23,6 +23,12 @@ export function PaperPortfolioPanel() {
   const [allocPct, setAllocPct] = useState("8");
   const [qtyInput, setQtyInput] = useState("5");
   const [lastOrder, setLastOrder] = useState<AllocationResponse | null>(null);
+  const [stressResult, setStressResult] = useState<PortfolioStressResult | null>(null);
+
+  const stressMutation = useMutation({
+    mutationFn: stressTestPortfolio,
+    onSuccess: (res) => setStressResult(res),
+  });
 
   const portfolioQuery = useQuery({
     queryKey: ["portfolio"],
@@ -65,22 +71,22 @@ export function PaperPortfolioPanel() {
   return (
     <div className="space-y-6">
       {/* Guardrails + Header */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-100">
-              <Wallet className="h-5 w-5 text-sky-400" />
+            <h2 className="flex items-center gap-2 text-lg font-extrabold text-[#111111]">
+              <Wallet className="h-5 w-5 text-[#5D6E1E]" />
               Risk-Managed Paper Portfolio
             </h2>
-            <p className="text-xs text-slate-400">
-              Virtual simulation only (₹1,00,000 initial capital). All orders pass an independent deterministic Risk Engine—AI agents can never bypass hard portfolio limits.
+            <p className="text-xs text-[#595959]">
+              Simulated ₹1,00,000 capital governed by hard position, sector, liquidity, and drawdown limits.
             </p>
           </div>
           <button
             type="button"
             onClick={() => resetMutation.mutate()}
             disabled={resetMutation.isPending}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-600 hover:text-slate-100"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#8E8E8E]/60 bg-[#FFFFFF] px-4 py-1.5 text-xs font-bold text-[#111111] transition hover:border-[#111111] hover:bg-[#E5E5E5]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reset Paper Account
@@ -88,30 +94,30 @@ export function PaperPortfolioPanel() {
         </div>
 
         {p && (
-          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-800 pt-4 text-xs sm:grid-cols-3 lg:grid-cols-6">
-            <div>
-              <span className="text-slate-400">Total Equity</span>
-              <p className="mt-0.5 text-base font-bold text-slate-100 tabular-nums">
+          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[#E5E5E5] pt-4 text-xs sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+              <span className="text-[#595959]">Total Equity</span>
+              <p className="mt-0.5 text-base font-extrabold text-[#111111] tabular-nums">
                 {formatINR(p.total_equity)}
               </p>
             </div>
-            <div>
-              <span className="text-slate-400">Virtual Cash ({p.cash_pct}%)</span>
-              <p className="mt-0.5 text-base font-semibold text-emerald-300 tabular-nums">
+            <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+              <span className="text-[#595959]">Virtual Cash ({p.cash_pct}%)</span>
+              <p className="mt-0.5 text-base font-extrabold text-[#5D6E1E] tabular-nums">
                 {formatINR(p.cash_balance)}
               </p>
-              <span className="text-[10px] text-slate-500">Min reserve: {p.risk_rules.min_cash_reserve_pct}%</span>
+              <span className="text-[10px] text-[#595959]">Min reserve: {p.risk_rules.min_cash_reserve_pct}%</span>
             </div>
-            <div>
-              <span className="text-slate-400">Exposure</span>
-              <p className="mt-0.5 text-base font-semibold text-sky-300 tabular-nums">{p.exposure_pct}%</p>
-              <span className="text-[10px] text-slate-500">Max: {p.risk_rules.max_portfolio_exposure_pct}%</span>
+            <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+              <span className="text-[#595959]">Exposure</span>
+              <p className="mt-0.5 text-base font-extrabold text-[#111111] tabular-nums">{p.exposure_pct}%</p>
+              <span className="text-[10px] text-[#595959]">Max: {p.risk_rules.max_portfolio_exposure_pct}%</span>
             </div>
-            <div>
-              <span className="text-slate-400">Total P&amp;L</span>
+            <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+              <span className="text-[#595959]">Total P&amp;L</span>
               <p
-                className={`mt-0.5 text-base font-semibold tabular-nums ${
-                  p.total_pnl >= 0 ? "text-emerald-300" : "text-rose-300"
+                className={`mt-0.5 text-base font-extrabold tabular-nums ${
+                  p.total_pnl >= 0 ? "text-[#5D6E1E]" : "text-[#B91C1C]"
                 }`}
               >
                 {p.total_pnl >= 0 ? "+" : ""}
@@ -119,29 +125,29 @@ export function PaperPortfolioPanel() {
                 {formatNumber(p.total_pnl_pct)}%)
               </p>
             </div>
-            <div>
-              <span className="text-slate-400">Drawdown</span>
+            <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+              <span className="text-[#595959]">Drawdown</span>
               <p
-                className={`mt-0.5 text-base font-semibold tabular-nums ${
+                className={`mt-0.5 text-base font-extrabold tabular-nums ${
                   p.drawdown_pct >= p.risk_rules.drawdown_review_threshold_pct
-                    ? "text-rose-300"
-                    : "text-slate-200"
+                    ? "text-[#B91C1C]"
+                    : "text-[#111111]"
                 }`}
               >
                 {formatNumber(p.drawdown_pct)}%
               </p>
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[10px] text-[#595959]">
                 Guard: &lt;{p.risk_rules.drawdown_review_threshold_pct}%
               </span>
             </div>
-            <div>
-              <span className="text-slate-400">{p.benchmark} Benchmark</span>
-              <p className="mt-0.5 text-base font-semibold text-slate-200 tabular-nums">
+            <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+              <span className="text-[#595959]">{p.benchmark} Benchmark</span>
+              <p className="mt-0.5 text-base font-extrabold text-[#111111] tabular-nums">
                 {p.benchmark_return_pct !== null
                   ? `${p.benchmark_return_pct >= 0 ? "+" : ""}${formatNumber(p.benchmark_return_pct)}%`
                   : "—"}
               </p>
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[10px] text-[#595959]">
                 Level: {formatNumber(p.benchmark_current_level)}
               </span>
             </div>
@@ -151,38 +157,39 @@ export function PaperPortfolioPanel() {
 
       {/* Allocation Proposal Form + Risk Gate Result */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-sky-300">
-            <ShieldCheck className="h-4 w-4" />
+        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs space-y-4">
+          <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#111111]">
+            <ShieldCheck className="h-4 w-4 text-[#5D6E1E]" />
             Propose Virtual Allocation
           </h3>
 
           <form onSubmit={handleSubmit} className="space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-slate-400">NSE Symbol</label>
+                <label htmlFor="portfolio-symbol-input" className="mb-1 block font-bold text-[#595959]">NSE Symbol</label>
                 <input
+                  id="portfolio-symbol-input"
                   type="text"
                   value={symbol}
                   onChange={(e) => setSymbol(e.target.value.toUpperCase())}
                   placeholder={selectedSymbol || "e.g. INFY"}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                  className="w-full rounded-xl border border-[#8E8E8E] bg-[#FFFFFF] px-3.5 py-2 text-sm font-semibold text-[#111111] placeholder-[#595959] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-slate-400">Order Side</label>
-                <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-950 p-1">
+                <label className="mb-1 block font-bold text-[#595959]">Order Side</label>
+                <div className="grid grid-cols-2 gap-1 rounded-full border border-[#E5E5E5] bg-[#F8F8F8] p-1">
                   {(["BUY", "SELL"] as const).map((s) => (
                     <button
                       key={s}
                       type="button"
                       onClick={() => setSide(s)}
-                      className={`rounded-md py-1.5 font-semibold transition ${
+                      className={`rounded-full py-1.5 font-extrabold transition ${
                         side === s
                           ? s === "BUY"
-                            ? "bg-emerald-500 text-slate-950"
-                            : "bg-rose-500 text-slate-950"
-                          : "text-slate-400"
+                            ? "bg-[#C4EB2B] text-[#111111]"
+                            : "bg-[#111111] text-[#FFFFFF]"
+                          : "text-[#595959]"
                       }`}
                     >
                       {s}
@@ -194,38 +201,41 @@ export function PaperPortfolioPanel() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-slate-400">Sizing Mode</label>
+                <label htmlFor="portfolio-sizing-mode" className="mb-1 block font-bold text-[#595959]">Sizing Mode</label>
                 <select
+                  id="portfolio-sizing-mode"
                   value={sizingMode}
                   onChange={(e) => setSizingMode(e.target.value as "pct" | "qty")}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+                  className="w-full rounded-xl border border-[#8E8E8E] bg-[#FFFFFF] px-3 py-2 text-sm font-semibold text-[#111111] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
                 >
                   <option value="pct">Target Allocation (%)</option>
                   <option value="qty">Exact Share Quantity</option>
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-slate-400">
+                <label htmlFor="portfolio-sizing-value" className="mb-1 block font-bold text-[#595959]">
                   {sizingMode === "pct" ? "Allocation % (max 10%)" : "Quantity (shares)"}
                 </label>
                 {sizingMode === "pct" ? (
                   <input
+                    id="portfolio-sizing-value"
                     type="number"
                     step="0.5"
                     min="0.5"
                     max="100"
                     value={allocPct}
                     onChange={(e) => setAllocPct(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[#8E8E8E] bg-[#FFFFFF] px-3 py-2 text-sm font-semibold text-[#111111] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
                   />
                 ) : (
                   <input
+                    id="portfolio-sizing-value"
                     type="number"
                     step="1"
                     min="1"
                     value={qtyInput}
                     onChange={(e) => setQtyInput(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[#8E8E8E] bg-[#FFFFFF] px-3 py-2 text-sm font-semibold text-[#111111] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
                   />
                 )}
               </div>
@@ -234,14 +244,14 @@ export function PaperPortfolioPanel() {
             <button
               type="submit"
               disabled={allocateMutation.isPending}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-sky-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-60"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#111111] px-5 py-2.5 text-xs font-bold text-[#FFFFFF] transition hover:bg-[#5D6E1E] disabled:opacity-60"
             >
               {allocateMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               Validate Through Risk Engine &amp; Execute Paper Order
             </button>
 
             {allocateMutation.isError && (
-              <p className="text-rose-300">
+              <p className="font-semibold text-[#B91C1C]">
                 {allocateMutation.error instanceof Error
                   ? allocateMutation.error.message
                   : "Order evaluation failed"}
@@ -250,7 +260,7 @@ export function PaperPortfolioPanel() {
           </form>
 
           {p && (
-            <div className="border-t border-slate-800 pt-3 text-[11px] text-slate-400">
+            <div className="border-t border-[#E5E5E5] pt-3 text-[11px] font-medium text-[#595959]">
               Active Hard Limits: Single-stock &le; {p.risk_rules.max_single_stock_pct}% · Sector &le;{" "}
               {p.risk_rules.max_sector_pct}% · Min Cash &ge; {p.risk_rules.min_cash_reserve_pct}% · Max Exposure &le;{" "}
               {p.risk_rules.max_portfolio_exposure_pct}% · Drawdown &lt; {p.risk_rules.drawdown_review_threshold_pct}%
@@ -259,26 +269,26 @@ export function PaperPortfolioPanel() {
         </div>
 
         {/* Latest Risk Engine Evaluation */}
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <ShieldAlert className="h-4 w-4 text-sky-400" />
+        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs space-y-3">
+          <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#111111]">
+            <ShieldAlert className="h-4 w-4 text-[#5D6E1E]" />
             Risk Engine Decision Audit
           </h3>
 
           {!lastOrder ? (
-            <p className="text-xs text-slate-400">
-              Submit a virtual allocation on the left (try 8% to see an approval, or 15% to see the deterministic Risk Engine reject an over-concentrated order).
+            <p className="rounded-xl border border-dashed border-[#8E8E8E]/50 bg-[#F8F8F8] p-4 text-xs text-[#595959]">
+              Submit a simulated order on the left (e.g., 8% to preview approval, or 15% to verify single-stock risk rejection).
             </p>
           ) : (
             <div className="space-y-3 text-xs">
               <div
-                className={`rounded-lg border p-3 ${
+                className={`rounded-xl border p-3.5 ${
                   lastOrder.validation.approved
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                    : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                    ? "border-[#849C28] bg-[#C4EB2B]/25 text-[#111111]"
+                    : "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
                 }`}
               >
-                <div className="flex items-center justify-between font-semibold">
+                <div className="flex items-center justify-between font-extrabold">
                   <span>
                     {lastOrder.validation.decision}: {lastOrder.validation.side}{" "}
                     {lastOrder.validation.quantity} {lastOrder.validation.symbol} @{" "}
@@ -287,7 +297,7 @@ export function PaperPortfolioPanel() {
                   <span>{formatINR(lastOrder.validation.order_value)}</span>
                 </div>
                 {lastOrder.validation.rejection_reasons.length > 0 && (
-                  <p className="mt-1 text-[11px]">
+                  <p className="mt-1 text-[11px] font-semibold">
                     {lastOrder.validation.rejection_reasons.join(" ")}
                   </p>
                 )}
@@ -297,26 +307,26 @@ export function PaperPortfolioPanel() {
                 {lastOrder.validation.checks.map((chk, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between rounded border border-slate-800 bg-slate-950/70 px-3 py-2"
+                    className="flex items-center justify-between rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] px-3 py-2"
                   >
                     <div className="flex items-center gap-2">
                       {chk.passed ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        <CheckCircle2 className="h-4 w-4 text-[#5D6E1E]" />
                       ) : (
-                        <XCircle className="h-3.5 w-3.5 text-rose-400" />
+                        <XCircle className="h-4 w-4 text-[#B91C1C]" />
                       )}
-                      <span className="font-medium text-slate-200">{chk.rule}</span>
+                      <span className="font-bold text-[#111111]">{chk.rule}</span>
                     </div>
-                    <span className="text-slate-400 tabular-nums">
-                      {chk.observed} <span className="text-slate-600">(limit {chk.limit})</span>
+                    <span className="font-semibold text-[#111111] tabular-nums">
+                      {chk.observed} <span className="text-[#595959]">(limit {chk.limit})</span>
                     </span>
                   </div>
                 ))}
               </div>
 
               {lastOrder.quote_citation && (
-                <div className="rounded border border-slate-800 bg-slate-950/70 p-2.5 text-[11px] text-slate-400">
-                  <span className="font-semibold text-slate-300">
+                <div className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-3 text-[11px] text-[#595959]">
+                  <span className="font-bold text-[#111111]">
                     {lastOrder.quote_citation.document_title} ({lastOrder.quote_citation.publisher}):
                   </span>{" "}
                   {lastOrder.quote_citation.passage}
@@ -330,40 +340,40 @@ export function PaperPortfolioPanel() {
       {/* Holdings + Sector Exposure */}
       {p && (
         <div className="grid gap-4 lg:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-2">
-            <h3 className="mb-3 text-sm font-semibold text-slate-200">
+          <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs lg:col-span-2">
+            <h3 className="mb-3 text-sm font-extrabold text-[#111111]">
               Virtual Holdings ({p.positions.length})
             </h3>
             {p.positions.length === 0 ? (
-              <p className="text-xs text-slate-400">No open virtual positions yet. 100% cash.</p>
+              <p className="text-xs text-[#595959]">No open virtual positions yet. 100% cash.</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto rounded-xl border border-[#E5E5E5]">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-800 text-slate-400">
+                  <thead className="bg-[#E5E5E5]/60 font-bold text-[#111111]">
                     <tr>
-                      <th className="py-2 pr-3">Symbol</th>
-                      <th className="py-2 pr-3">Sector</th>
-                      <th className="py-2 pr-3 text-right">Qty</th>
-                      <th className="py-2 pr-3 text-right">Avg Cost</th>
-                      <th className="py-2 pr-3 text-right">Last Price</th>
-                      <th className="py-2 pr-3 text-right">Value</th>
-                      <th className="py-2 pr-3 text-right">Weight</th>
-                      <th className="py-2 text-right">Unrealized P&amp;L</th>
+                      <th scope="col" className="py-2.5 px-3">Symbol</th>
+                      <th scope="col" className="py-2.5 px-3">Sector</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">Qty</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">Avg Cost</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">Last Price</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">Value</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">Weight</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">Unrealized P&amp;L</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70 tabular-nums">
+                  <tbody className="divide-y divide-[#E5E5E5] tabular-nums bg-[#FFFFFF]">
                     {p.positions.map((pos) => (
-                      <tr key={pos.id}>
-                        <td className="py-2 pr-3 font-semibold text-slate-100">{pos.symbol}</td>
-                        <td className="py-2 pr-3 text-slate-400">{pos.sector}</td>
-                        <td className="py-2 pr-3 text-right text-slate-200">{pos.quantity}</td>
-                        <td className="py-2 pr-3 text-right text-slate-300">{formatINR(pos.avg_cost)}</td>
-                        <td className="py-2 pr-3 text-right text-slate-200">{formatINR(pos.last_price)}</td>
-                        <td className="py-2 pr-3 text-right text-slate-100">{formatINR(pos.market_value)}</td>
-                        <td className="py-2 pr-3 text-right text-sky-300">{pos.allocation_pct}%</td>
+                      <tr key={pos.id} className="hover:bg-[#F8F8F8]">
+                        <td className="py-2 px-3 font-extrabold text-[#111111]">{pos.symbol}</td>
+                        <td className="py-2 px-3 text-[#595959]">{pos.sector}</td>
+                        <td className="py-2 px-3 text-right text-[#111111]">{pos.quantity}</td>
+                        <td className="py-2 px-3 text-right text-[#595959]">{formatINR(pos.avg_cost)}</td>
+                        <td className="py-2 px-3 text-right text-[#111111]">{formatINR(pos.last_price)}</td>
+                        <td className="py-2 px-3 text-right font-bold text-[#111111]">{formatINR(pos.market_value)}</td>
+                        <td className="py-2 px-3 text-right font-bold text-[#5D6E1E]">{pos.allocation_pct}%</td>
                         <td
-                          className={`py-2 text-right font-semibold ${
-                            pos.unrealized_pnl >= 0 ? "text-emerald-300" : "text-rose-300"
+                          className={`py-2 px-3 text-right font-extrabold ${
+                            pos.unrealized_pnl >= 0 ? "text-[#5D6E1E]" : "text-[#B91C1C]"
                           }`}
                         >
                           {pos.unrealized_pnl >= 0 ? "+" : ""}
@@ -377,12 +387,12 @@ export function PaperPortfolioPanel() {
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-            <h3 className="mb-3 text-sm font-semibold text-slate-200">
+          <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
+            <h3 className="mb-3 text-sm font-extrabold text-[#111111]">
               Sector Exposure (25% Limit)
             </h3>
             {p.sector_exposure.length === 0 ? (
-              <p className="text-xs text-slate-400">No sector exposure yet.</p>
+              <p className="text-xs text-[#595959]">No sector exposure yet.</p>
             ) : (
               <div className="space-y-3 text-xs">
                 {p.sector_exposure.map((sec) => {
@@ -390,14 +400,14 @@ export function PaperPortfolioPanel() {
                   return (
                     <div key={sec.sector} className="space-y-1">
                       <div className="flex justify-between">
-                        <span className="text-slate-200">{sec.sector}</span>
-                        <span className="tabular-nums text-slate-300">
+                        <span className="font-bold text-[#111111]">{sec.sector}</span>
+                        <span className="tabular-nums font-semibold text-[#595959]">
                           {sec.allocation_pct}% / {sec.limit_pct}%
                         </span>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
                         <div
-                          className={sec.allocation_pct > sec.limit_pct ? "h-full bg-rose-500" : "h-full bg-sky-500"}
+                          className={sec.allocation_pct > sec.limit_pct ? "h-full bg-[#B91C1C]" : "h-full bg-[#C4EB2B]"}
                           style={{ width: `${ratio}%` }}
                         />
                       </div>
@@ -410,44 +420,91 @@ export function PaperPortfolioPanel() {
         </div>
       )}
 
+      {/* Market Stress-Test Simulator */}
+      {p && (
+        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-[#111111]">
+                Portfolio Market Decline Stress-Test Simulator
+              </h3>
+              <p className="text-[#595959]">
+                Simulate broad market declines against current virtual holdings without modifying capital.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {[5, 10, 20].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  disabled={stressMutation.isPending}
+                  onClick={() => stressMutation.mutate({ market_drop_pct: pct })}
+                  className="rounded-full bg-[#111111] px-4 py-1.5 text-xs font-bold text-[#FFFFFF] hover:bg-[#5D6E1E] disabled:opacity-50"
+                >
+                  Simulate -{pct}% Crash
+                </button>
+              ))}
+            </div>
+          </div>
+          {stressResult && (
+            <div
+              className={`rounded-xl border p-3.5 ${
+                stressResult.drawdown_guard_triggered
+                  ? "border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]"
+                  : "border-[#849C28] bg-[#C4EB2B]/25 text-[#111111]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold">
+                <span>{stressResult.scenario}</span>
+                <span>
+                  Stressed Equity: {formatINR(stressResult.stressed_equity)} ({formatINR(stressResult.equity_change)}) ·
+                  Drawdown: {stressResult.stressed_drawdown_pct}%
+                </span>
+              </div>
+              <p className="mt-1 font-medium">{stressResult.stress_gate_message}</p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Transaction History (Approved & Rejected) */}
       {p && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-          <h3 className="mb-3 text-sm font-semibold text-slate-200">
+        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
+          <h3 className="mb-3 text-sm font-extrabold text-[#111111]">
             Paper Transaction History ({p.transactions.length})
           </h3>
           {p.transactions.length === 0 ? (
-            <p className="text-xs text-slate-400">No paper transactions recorded yet.</p>
+            <p className="text-xs text-[#595959]">No paper transactions recorded yet.</p>
           ) : (
             <div className="space-y-2 text-xs">
               {p.transactions.map((t) => (
                 <div
                   key={t.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-3"
                 >
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
                           t.status === "APPROVED"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-rose-500/15 text-rose-300"
+                            ? "bg-[#C4EB2B] text-[#111111]"
+                            : "bg-[#FEE2E2] text-[#B91C1C]"
                         }`}
                       >
                         {t.status}
                       </span>
-                      <span className="font-semibold text-slate-100">
+                      <span className="font-extrabold text-[#111111]">
                         {t.side} {t.quantity} {t.symbol}
                       </span>
-                      <span className="text-slate-400">
+                      <span className="text-[#595959]">
                         @ {formatINR(t.execution_price)} ({formatINR(t.order_value)})
                       </span>
                     </div>
                     {t.rejection_reason && (
-                      <p className="text-[11px] text-rose-300">{t.rejection_reason}</p>
+                      <p className="text-[11px] font-semibold text-[#B91C1C]">{t.rejection_reason}</p>
                     )}
                   </div>
-                  <span className="text-[11px] text-slate-500">{formatTimestamp(t.created_at)}</span>
+                  <span className="text-[11px] text-[#595959]">{formatTimestamp(t.created_at)}</span>
                 </div>
               ))}
             </div>
@@ -457,4 +514,3 @@ export function PaperPortfolioPanel() {
     </div>
   );
 }
-

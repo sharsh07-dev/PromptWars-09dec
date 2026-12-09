@@ -97,6 +97,9 @@ class SecurityGuard:
                 allowed=False, reason=f"Blocked scheme '{parsed.scheme}'; only http/https allowed."
             )
 
+        if parsed.username or parsed.password:
+            return UrlValidationResult(allowed=False, reason="Credentials in external URLs are not permitted.")
+
         host = (parsed.hostname or "").lower()
         if not host:
             return UrlValidationResult(allowed=False, reason="Missing hostname.")
@@ -104,22 +107,24 @@ class SecurityGuard:
         if host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"} or host.endswith(".local"):
             return UrlValidationResult(allowed=False, reason=f"Blocked local/loopback host '{host}'.", domain=host)
 
-        # Block literal private / link-local / cloud metadata IPs (SSRF protection)
+        # Block literal private / link-local / ULA / cloud metadata IPv4 & IPv6 addresses (SSRF protection)
         try:
             ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
                 return UrlValidationResult(
                     allowed=False, reason=f"Blocked non-public IP address '{host}'.", domain=host
                 )
         except ValueError:
-            # Hostname, not literal IP; optionally check DNS if resolvable without failing offline tests
+            # Hostname: resolve both IPv4 & IPv6 via getaddrinfo when reachable
             try:
-                resolved = socket.gethostbyname(host)
-                ip = ipaddress.ip_address(resolved)
-                if ip.is_private or ip.is_loopback or ip.is_link_local:
-                    return UrlValidationResult(
-                        allowed=False, reason=f"Blocked hostname resolving to non-public IP '{resolved}'.", domain=host
-                    )
+                infos = socket.getaddrinfo(host, None)
+                for info in infos:
+                    resolved = info[4][0]
+                    ip = ipaddress.ip_address(resolved)
+                    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+                        return UrlValidationResult(
+                            allowed=False, reason=f"Blocked hostname resolving to non-public IP '{resolved}'.", domain=host
+                        )
             except Exception:
                 pass
 

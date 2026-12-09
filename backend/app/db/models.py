@@ -225,6 +225,8 @@ class ResearchRun(Base):
     validation_summary_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     judge_decision_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     debate_status: Mapped[str | None] = mapped_column(String(32), nullable=True, default="not_run")
+    previous_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    shock_context_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -311,6 +313,7 @@ class Forecast(Base):
     calibration_status: Mapped[str] = mapped_column(String(32), nullable=False, default="calibrated")
     walkforward_metrics_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     features_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    target_range_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     supporting_evidence: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     assumptions: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     outcome_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")  # pending | resolved_outperformed | resolved_underperformed
@@ -399,6 +402,8 @@ class PaperTransaction(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False)  # APPROVED | REJECTED
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     risk_checks_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    quote_citation_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    post_trade_snapshot_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     portfolio: Mapped[Portfolio] = relationship(back_populates="transactions")

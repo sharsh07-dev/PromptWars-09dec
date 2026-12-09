@@ -32,6 +32,19 @@ class WalkForwardMetrics(BaseModel):
     calibration_bins: list[CalibrationBin] = Field(default_factory=list)
 
 
+class TargetRange(BaseModel):
+    expected_return_low_pct: float
+    expected_return_mid_pct: float
+    expected_return_high_pct: float
+    expected_excess_return_low_pct: float
+    expected_excess_return_mid_pct: float
+    expected_excess_return_high_pct: float
+    target_price_low: float | None = None
+    target_price_mid: float | None = None
+    target_price_high: float | None = None
+    basis: str = "causal_oos_conditional_quantiles_p25_p50_p75"
+
+
 class ForecastComputationResult(BaseModel):
     symbol: str
     benchmark: str = "NIFTY 50"
@@ -39,6 +52,7 @@ class ForecastComputationResult(BaseModel):
     horizon_label: str = HORIZON_LABEL
     direction: Literal["OUTPERFORM", "UNDERPERFORM", "ABSTAINED"]
     probability_outperform: float | None = None
+    target_range: TargetRange | None = None
     headline: str
     base_stock_close: float | None = None
     base_benchmark_close: float | None = None
@@ -164,15 +178,21 @@ def compute_walkforward_forecast(
         )
 
     y_all = np.zeros(labeled_count, dtype=int)
+    fwd_stock_all = np.zeros(labeled_count, dtype=float)
+    fwd_excess_all = np.zeros(labeled_count, dtype=float)
     for k in range(labeled_count):
         i = start_idx + k
         fwd_stock = (closes[i + horizon] / closes[i]) - 1.0
         fwd_bench = (bench[i + horizon] / bench[i]) - 1.0
+        fwd_stock_all[k] = fwd_stock * 100.0
+        fwd_excess_all[k] = (fwd_stock - fwd_bench) * 100.0
         y_all[k] = 1 if fwd_stock > fwd_bench else 0
 
     # Chronological expanding-window walk-forward validation (with horizon embargo!)
     oos_raw_probs: list[float] = []
     oos_targets: list[int] = []
+    oos_fwd_stock: list[float] = []
+    oos_fwd_excess: list[float] = []
     step = 5
 
     for pred_idx in range(min_train_rows + horizon, labeled_count, step):
@@ -193,6 +213,8 @@ def compute_walkforward_forecast(
         probs = clf.predict_proba(X_val_scaled)[:, 1]
         oos_raw_probs.extend(probs.tolist())
         oos_targets.extend(y_all[pred_idx:batch_end].tolist())
+        oos_fwd_stock.extend(fwd_stock_all[pred_idx:batch_end].tolist())
+        oos_fwd_excess.extend(fwd_excess_all[pred_idx:batch_end].tolist())
 
     if len(oos_targets) < min_oos_rows or len(set(oos_targets)) < 2:
         last_d = common_dates[-1]
@@ -258,6 +280,32 @@ def compute_walkforward_forecast(
     last_d = common_dates[-1]
     eval_date = _add_trading_days(last_d, horizon)
 
+    # Causal conditional target return & price range from walk-forward out-of-sample cohort
+    oos_stock_arr = np.array(oos_fwd_stock, dtype=float)
+    oos_excess_arr = np.array(oos_fwd_excess, dtype=float)
+    regime_mask = (oos_cal_probs >= 0.50) if direction == "OUTPERFORM" else (oos_cal_probs < 0.50)
+    if int(np.sum(regime_mask)) >= 8:
+        cohort_stock = oos_stock_arr[regime_mask]
+        cohort_excess = oos_excess_arr[regime_mask]
+    else:
+        cohort_stock = oos_stock_arr
+        cohort_excess = oos_excess_arr
+
+    ret_low, ret_mid, ret_high = [round(float(x), 2) for x in np.percentile(cohort_stock, [25, 50, 75])]
+    ex_low, ex_mid, ex_high = [round(float(x), 2) for x in np.percentile(cohort_excess, [25, 50, 75])]
+    spot = float(closes[-1])
+    target_range = TargetRange(
+        expected_return_low_pct=ret_low,
+        expected_return_mid_pct=ret_mid,
+        expected_return_high_pct=ret_high,
+        expected_excess_return_low_pct=ex_low,
+        expected_excess_return_mid_pct=ex_mid,
+        expected_excess_return_high_pct=ex_high,
+        target_price_low=round(spot * (1.0 + ret_low / 100.0), 2),
+        target_price_mid=round(spot * (1.0 + ret_mid / 100.0), 2),
+        target_price_high=round(spot * (1.0 + ret_high / 100.0), 2),
+    )
+
     headline = (
         f"{pct_display}% estimated probability that {sym} will beat {benchmark} over the next 4 weeks ({horizon} trading sessions)."
         if direction == "OUTPERFORM"
@@ -283,6 +331,7 @@ def compute_walkforward_forecast(
         horizon_label=HORIZON_LABEL,
         direction=direction,
         probability_outperform=calibrated_prob,
+        target_range=target_range,
         headline=headline,
         base_stock_close=float(closes[-1]),
         base_benchmark_close=float(bench[-1]),

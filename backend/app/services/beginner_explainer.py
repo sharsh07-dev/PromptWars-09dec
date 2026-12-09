@@ -8,13 +8,26 @@ class GlossaryTerm(BaseModel):
     plain_meaning: str
 
 
+class LocalizedSummary(BaseModel):
+    language: str
+    headline: str
+    what_happened: list[str] = Field(default_factory=list)
+    why_it_matters: list[str] = Field(default_factory=list)
+    what_the_risks_are: list[str] = Field(default_factory=list)
+    what_remains_uncertain: list[str] = Field(default_factory=list)
+    educational_disclosure: str
+
+
 class BeginnerExplanation(BaseModel):
     headline: str
     what_happened: list[str] = Field(default_factory=list)
     why_it_matters: list[str] = Field(default_factory=list)
     what_the_risks_are: list[str] = Field(default_factory=list)
     what_remains_uncertain: list[str] = Field(default_factory=list)
+    verified_facts: list[str] = Field(default_factory=list)
+    assumptions_and_opinions: list[str] = Field(default_factory=list)
     glossary: list[GlossaryTerm] = Field(default_factory=list)
+    translations: dict[str, LocalizedSummary] = Field(default_factory=dict)
     educational_disclosure: str = (
         "Educational research & paper-trading simulation only. Not personalised investment advice, "
         "and forecasts express historical statistical probabilities rather than certainty."
@@ -45,8 +58,116 @@ DEFAULT_GLOSSARY = [
 ]
 
 
+def _build_hindi_translation(
+    *,
+    company_name: str,
+    sym: str,
+    last_px: float | None,
+    pct_chg: float | None,
+    rev_pct: float | None,
+    op_margin: float | None,
+    rel_3m: float | None,
+    ann_vol: float | None,
+    article_count: int,
+    sent_label: str,
+) -> LocalizedSummary:
+    what_happened: list[str] = []
+    if last_px is not None:
+        move_hi = "बढ़ा" if (pct_chg or 0) >= 0 else "गिरा"
+        what_happened.append(
+            f"{company_name} ({sym}) NSE पर ₹{float(last_px):,.2f} पर ट्रेड हुआ (पिछले बंद से {abs(float(pct_chg or 0)):.2f}% {move_hi})।"
+        )
+    if rev_pct is not None:
+        rev_dir = "बढ़ी" if rev_pct >= 0 else "घटी"
+        what_happened.append(f"कंपनी की हालिया तिमाही बिक्री (Revenue) {abs(rev_pct):.2f}% {rev_dir}।")
+    if article_count > 0:
+        what_happened.append(f"हाल की {article_count} खबरों और फाइलिंग का समग्र रुख '{sent_label}' रहा।")
+
+    why_hi: list[str] = []
+    if op_margin is not None:
+        why_hi.append(f"हर ₹100 की बिक्री पर कंपनी ने ₹{op_margin:.2f} का परिचालन मुनाफा कमाया।")
+    if rel_3m is not None:
+        cmp_hi = "बेहतर" if rel_3m >= 0 else "कमजोर"
+        why_hi.append(f"पिछले 3 महीनों में शेयर का प्रदर्शन NIFTY 50 की तुलना में {abs(rel_3m):.2f}% {cmp_hi} रहा।")
+
+    risks_hi = [
+        f"शेयर की सालाना उतार-चढ़ाव दर (Volatility) {ann_vol:.2f}% है, यानी कीमतों में तेज उतार-चढ़ाव संभव है।"
+        if ann_vol is not None
+        else "बाजार और सेक्टर की मंदी का असर शेयर की कीमत पर पड़ सकता है।",
+        "केवल स्रोत-सत्यापित आंकड़ों को तथ्य माना गया है; अपुष्ट खबरों पर भरोसा न करें।",
+    ]
+    unc_hi = [
+        "पिछले आंकड़े और सांख्यिकीय मॉडल भविष्य के रिटर्न की कोई गारंटी नहीं देते।",
+        "आने वाली तिमाही के नतीजे और ब्याज दरों में बदलाव अनुमान बदल सकते हैं।",
+    ]
+
+    return LocalizedSummary(
+        language="हिन्दी (Hindi)",
+        headline=f"{company_name} ({sym}) का सरल हिंदी शोध सारांश",
+        what_happened=what_happened or [f"{sym} के सत्यापित बाजार व वित्तीय आंकड़े एकत्र किए गए हैं।"],
+        why_it_matters=why_hi or ["सभी मुख्य वित्तीय अनुपात मूल स्रोतों से सत्यापित हैं।"],
+        what_the_risks_are=risks_hi,
+        what_remains_uncertain=unc_hi,
+        educational_disclosure="केवल शैक्षणिक शोध व पेपर-ट्रेडिंग अभ्यास हेतु। यह व्यक्तिगत निवेश सलाह नहीं है और किसी रिटर्न की गारंटी नहीं है।",
+    )
+
+
+def _build_marathi_translation(
+    *,
+    company_name: str,
+    sym: str,
+    last_px: float | None,
+    pct_chg: float | None,
+    rev_pct: float | None,
+    op_margin: float | None,
+    rel_3m: float | None,
+    ann_vol: float | None,
+    article_count: int,
+    sent_label: str,
+) -> LocalizedSummary:
+    what_mr: list[str] = []
+    if last_px is not None:
+        move_mr = "वाढला" if (pct_chg or 0) >= 0 else "घसरला"
+        what_mr.append(
+            f"{company_name} ({sym}) NSE वर ₹{float(last_px):,.2f} वर व्यवहार करत होता (मागील बंदपेक्षा {abs(float(pct_chg or 0)):.2f}% {move_mr})."
+        )
+    if rev_pct is not None:
+        rev_dir = "वाढली" if rev_pct >= 0 else "कमी झाली"
+        what_mr.append(f"कंपनीची अलीकडील तिमाही विक्री (Revenue) {abs(rev_pct):.2f}% ने {rev_dir}.")
+    if article_count > 0:
+        what_mr.append(f"अलीकडील {article_count} बातम्या व नोंदींचा एकंदरीत कल '{sent_label}' असा आहे.")
+
+    why_mr: list[str] = []
+    if op_margin is not None:
+        why_mr.append(f"प्रत्येक ₹100 च्या विक्रीमागे कंपनीने ₹{op_margin:.2f} इतका कार्यचालन नफा मिळवला.")
+    if rel_3m is not None:
+        cmp_mr = "पुढे" if rel_3m >= 0 else "मागे"
+        why_mr.append(f"गेल्या ३ महिन्यांत हा शेअर NIFTY 50 पेक्षा {abs(rel_3m):.2f}% ने {cmp_mr} राहिला.")
+
+    risks_mr = [
+        f"शेअरची वार्षिक अस्थिरता (Volatility) {ann_vol:.2f}% आहे, त्यामुळे अल्पावधीत किमतीत मोठे चढ-उतार होऊ शकतात."
+        if ann_vol is not None
+        else "बाजार व क्षेत्रातील घसरणीचा परिणाम शेअरच्या किमतीवर होऊ शकतो.",
+        "फक्त मूळ कागदपत्रांवरून पडताळलेली माहितीच ग्राह्य धरली आहे; अफवांवर विश्वास ठेवू नका.",
+    ]
+    unc_mr = [
+        "मागील कामगिरी किंवा सांख्यिकीय अंदाज भविष्यातील परताव्याची कोणतीही हमी देत नाहीत.",
+        "पुढील तिमाहीचे निकाल आणि व्याजदरातील बदल अंदाजावर परिणाम करू शकतात.",
+    ]
+
+    return LocalizedSummary(
+        language="मराठी (Marathi)",
+        headline=f"{company_name} ({sym}) साठी सोपा मराठी संशोधन सारांश",
+        what_happened=what_mr or [f"{sym} ची पडताळलेली बाजार व आर्थिक माहिती गोळा केली आहे."],
+        why_it_matters=why_mr or ["सर्व मुख्य आर्थिक आकडेवारी मूळ स्रोतांशी पडताळली आहे."],
+        what_the_risks_are=risks_mr,
+        what_remains_uncertain=unc_mr,
+        educational_disclosure="फक्त शैक्षणिक संशोधन व पेपर-ट्रेडिंग सरावासाठी. ही वैयक्तिक गुंतवणूक सल्ला नाही आणि कोणतीही परताव्याची हमी दिली जात नाही.",
+    )
+
+
 def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
-    """Translate technical research metrics into clear, jargon-free beginner language (PRD FR-08)."""
+    """Translate technical research metrics into clear multilingual beginner language with facts vs. assumptions split."""
     sym = str(run_data.get("symbol") or "")
     fundamentals = run_data.get("fundamentals") or {}
     company_name = fundamentals.get("company_name") or sym
@@ -65,26 +186,34 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
     why_it_matters: list[str] = []
     risks: list[str] = []
     uncertainties: list[str] = []
+    verified_facts: list[str] = []
+    assumptions_and_opinions: list[str] = []
 
     last_px = quote.get("last_price")
     pct_chg = quote.get("percent_change")
     if last_px is not None:
         move_word = "rose" if (pct_chg or 0) >= 0 else "fell"
-        what_happened.append(
-            f"{company_name} ({sym}) last traded at ₹{float(last_px):,.2f} on NSE ({move_word} {abs(float(pct_chg or 0)):.2f}% from the prior close)."
-        )
+        line = f"{company_name} ({sym}) last traded at ₹{float(last_px):,.2f} on NSE ({move_word} {abs(float(pct_chg or 0)):.2f}% from the prior close)."
+        what_happened.append(line)
+        verified_facts.append(f"Verified Market Quote ({quote.get('provider', 'NSE_MCP')}): ₹{float(last_px):,.2f}.")
 
-    # Translate derived claims into plain English without financial jargon
+    rev_pct: float | None = None
+    op_margin: float | None = None
+
     for c in claims:
         txt = str(c.get("claim_text") or "")
         val = c.get("computed_value")
         lower = txt.lower()
+        if c.get("verification_status") == "VERIFIED" and c.get("claim_type") == "factual":
+            verified_facts.append(txt)
         if "revenue change" in lower and val is not None:
+            rev_pct = float(val)
             direction = "grew" if val >= 0 else "shrank"
             what_happened.append(
                 f"Sales ({currency}) {direction} by {abs(val):.2f}% compared with the comparison quarter ({c.get('reporting_period') or 'recent period'})."
             )
         elif "operating profit margin" in lower and val is not None:
+            op_margin = float(val)
             why_it_matters.append(
                 f"From every 100 units of sales, {company_name} earned {val:.2f} in core operating profit before taxes and interest."
             )
@@ -112,11 +241,15 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
             risks.append(
                 f"Over the past 3 months, the stock trailed the broader NIFTY 50 market by {abs(rel_3m):.2f} percentage points."
             )
+        assumptions_and_opinions.append(
+            "Opinion / Analytical Framing: Past 3-month relative strength vs. NIFTY 50 may not persist over future quarters."
+        )
 
-    if sentiment.get("article_count", 0) > 0:
-        label = multi.get("combined_label") or sentiment.get("overall_label") or "neutral"
+    art_count = int(sentiment.get("article_count", 0) or 0)
+    sent_label = str(multi.get("combined_label") or sentiment.get("overall_label") or "neutral")
+    if art_count > 0:
         what_happened.append(
-            f"Recent news and corporate disclosures across {sentiment['article_count']} articles carried an overall {label} tone."
+            f"Recent news and corporate disclosures across {art_count} articles carried an overall {sent_label} tone."
         )
         if sentiment.get("conflict_detected"):
             uncertainties.append(
@@ -140,15 +273,47 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
     if judge:
         for u in (judge.get("unresolved_uncertainties") or [])[:3]:
             uncertainties.append(str(u))
+            assumptions_and_opinions.append(f"Judge Uncertainty: {u}")
     if not uncertainties:
         uncertainties.append(
             "Past price trends and financial results do not guarantee how the stock will perform over the next 20 trading sessions."
         )
 
+    assumptions_and_opinions.append(
+        "Model Assumption: Forecasts assume historical split/bonus-adjusted OHLCV patterns carry partial signal, clamped between 5% and 95%."
+    )
+
     headline = (
         f"Plain-English Summary for {company_name} ({sym}): "
         + (what_happened[0] if what_happened else "Source-backed evidence has been collected and checked.")
     )
+
+    translations = {
+        "hi": _build_hindi_translation(
+            company_name=company_name,
+            sym=sym,
+            last_px=float(last_px) if last_px is not None else None,
+            pct_chg=float(pct_chg) if pct_chg is not None else None,
+            rev_pct=rev_pct,
+            op_margin=op_margin,
+            rel_3m=float(rel_3m) if rel_3m is not None else None,
+            ann_vol=float(ann_vol) if ann_vol is not None else None,
+            article_count=art_count,
+            sent_label=sent_label,
+        ),
+        "mr": _build_marathi_translation(
+            company_name=company_name,
+            sym=sym,
+            last_px=float(last_px) if last_px is not None else None,
+            pct_chg=float(pct_chg) if pct_chg is not None else None,
+            rev_pct=rev_pct,
+            op_margin=op_margin,
+            rel_3m=float(rel_3m) if rel_3m is not None else None,
+            ann_vol=float(ann_vol) if ann_vol is not None else None,
+            article_count=art_count,
+            sent_label=sent_label,
+        ),
+    }
 
     return BeginnerExplanation(
         headline=headline,
@@ -156,6 +321,8 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
         why_it_matters=why_it_matters or ["Core financial figures have been verified directly against source records."],
         what_the_risks_are=risks,
         what_remains_uncertain=uncertainties,
+        verified_facts=verified_facts[:6],
+        assumptions_and_opinions=assumptions_and_opinions[:5],
         glossary=DEFAULT_GLOSSARY,
+        translations=translations,
     )
-

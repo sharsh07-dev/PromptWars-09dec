@@ -121,6 +121,8 @@ class PortfolioService:
                 "status": t.status,
                 "rejection_reason": t.rejection_reason,
                 "risk_checks": t.risk_checks_json,
+                "quote_citation": t.quote_citation_json,
+                "post_trade_snapshot": t.post_trade_snapshot_json,
                 "created_at": t.created_at.isoformat(),
             }
             for t in tx_res.scalars().all()
@@ -245,6 +247,20 @@ class PortfolioService:
             requested_quantity=quantity,
         )
 
+        quote_citation = {
+            "document_title": f"{sym} Live NSE Market Quote Snapshot",
+            "document_url": "https://mcp.nseindia.in/cmmkt/mcp",
+            "publisher": quote.get("provider", "NSE_MCP"),
+            "passage": (
+                f"{sym} NSE Quote: Last Price ₹{live_price}, Prev Close ₹{quote.get('previous_close')}, "
+                f"Status={quote.get('data_status')}, EventTime={quote.get('event_timestamp')}"
+                if live_price
+                else f"Quote unavailable for {sym}: {quote.get('error_message')}"
+            ),
+            "retrieved_at": quote.get("fetched_at"),
+            "run_id": str(run_id) if run_id else None,
+        }
+
         # Record transaction (APPROVED or REJECTED)
         tx = PaperTransaction(
             portfolio_id=portfolio.id,
@@ -259,6 +275,7 @@ class PortfolioService:
             status=validation.decision,
             rejection_reason="; ".join(validation.rejection_reasons) if validation.rejection_reasons else None,
             risk_checks_json=[c.model_dump(mode="json") for c in validation.checks],
+            quote_citation_json=quote_citation,
         )
         db.add(tx)
 
@@ -269,17 +286,17 @@ class PortfolioService:
                 if existing is None:
                     comp_res = await db.execute(select(Company).where(Company.symbol == sym))
                     comp_obj = comp_res.scalar_one_or_none()
-                    db.add(
-                        PortfolioPosition(
-                            portfolio_id=portfolio.id,
-                            company_id=comp_obj.id if comp_obj else None,
-                            symbol=sym,
-                            sector=sector,
-                            quantity=validation.quantity,
-                            avg_cost=validation.execution_price,
-                            last_price=validation.execution_price,
-                        )
+                    new_pos = PortfolioPosition(
+                        portfolio_id=portfolio.id,
+                        company_id=comp_obj.id if comp_obj else None,
+                        symbol=sym,
+                        sector=sector,
+                        quantity=validation.quantity,
+                        avg_cost=validation.execution_price,
+                        last_price=validation.execution_price,
                     )
+                    db.add(new_pos)
+                    positions.append(new_pos)
                 else:
                     total_qty = existing.quantity + validation.quantity
                     total_cost = (existing.quantity * existing.avg_cost) + validation.order_value
@@ -296,6 +313,15 @@ class PortfolioService:
                     existing.last_price = validation.execution_price
                     if existing.quantity <= 0:
                         await db.delete(existing)
+                        positions = [p for p in positions if p.symbol != sym]
+
+        post_snap = self._build_snapshot(portfolio, positions)
+        tx.post_trade_snapshot_json = {
+            "cash_balance": post_snap.cash_balance,
+            "invested_value": post_snap.invested_value,
+            "total_equity": post_snap.total_equity,
+            "drawdown_pct": post_snap.drawdown_pct,
+        }
 
         db.add(
             AuditLog(
@@ -314,26 +340,79 @@ class PortfolioService:
         await db.commit()
         await db.refresh(tx)
 
-        quote_citation = {
-            "document_title": f"{sym} Live NSE Market Quote Snapshot",
-            "document_url": "https://mcp.nseindia.in/cmmkt/mcp",
-            "publisher": quote.get("provider", "NSE_MCP"),
-            "passage": (
-                f"{sym} NSE Quote: Last Price ₹{live_price}, Prev Close ₹{quote.get('previous_close')}, "
-                f"Status={quote.get('data_status')}, EventTime={quote.get('event_timestamp')}"
-                if live_price
-                else f"Quote unavailable for {sym}: {quote.get('error_message')}"
-            ),
-            "retrieved_at": quote.get("fetched_at"),
-            "run_id": str(run_id) if run_id else None,
-        }
-
         summary = await self.get_portfolio_summary(db)
         return {
             "validation": validation.model_dump(mode="json"),
             "quote_citation": quote_citation,
             "transaction_id": str(tx.id),
             "portfolio": summary,
+        }
+
+    async def simulate_stress_test(
+        self,
+        db: AsyncSession,
+        *,
+        market_drop_pct: float = 10.0,
+        sector_filter: str | None = None,
+    ) -> dict[str, Any]:
+        """Simulate a market or sector decline without mutating virtual capital; checks deterministic drawdown rules."""
+        portfolio = await self.get_or_create_portfolio(db)
+        positions = await self._load_positions(db, portfolio.id)
+        rules = RiskRules.model_validate(portfolio.risk_rules_json or {})
+        base_snap = self._build_snapshot(portfolio, positions)
+
+        drop_factor = max(0.0, 1.0 - (market_drop_pct / 100.0))
+        stressed_positions: list[PositionSnapshot] = []
+        affected_symbols: list[str] = []
+        for p in positions:
+            applies = (not sector_filter) or (p.sector.lower() == sector_filter.lower())
+            stressed_px = round(p.last_price * drop_factor, 2) if applies else p.last_price
+            if applies:
+                affected_symbols.append(p.symbol)
+            stressed_positions.append(
+                PositionSnapshot(symbol=p.symbol, sector=p.sector, quantity=p.quantity, last_price=stressed_px)
+            )
+
+        stressed_snap = PortfolioSnapshot(
+            cash_balance=portfolio.cash_balance,
+            peak_equity=portfolio.peak_equity,
+            positions=stressed_positions,
+        )
+        dd_triggered = stressed_snap.drawdown_pct >= rules.drawdown_review_threshold_pct
+
+        # Test whether a fresh 5% BUY would be blocked under stressed drawdown
+        probe = DeterministicRiskEngine.evaluate(
+            snapshot=stressed_snap,
+            rules=rules,
+            symbol="NIFTYBEES",
+            sector="Broad Market",
+            side="BUY",
+            execution_price=250.0,
+            allocation_pct=5.0,
+        )
+
+        return {
+            "scenario": (
+                f"-{market_drop_pct:.1f}% drop across {sector_filter}"
+                if sector_filter
+                else f"-{market_drop_pct:.1f}% broad equity market decline"
+            ),
+            "market_drop_pct": market_drop_pct,
+            "sector_filter": sector_filter,
+            "affected_symbols": affected_symbols,
+            "baseline_equity": base_snap.total_equity,
+            "stressed_equity": stressed_snap.total_equity,
+            "equity_change": round(stressed_snap.total_equity - base_snap.total_equity, 2),
+            "baseline_drawdown_pct": base_snap.drawdown_pct,
+            "stressed_drawdown_pct": stressed_snap.drawdown_pct,
+            "drawdown_limit_pct": rules.drawdown_review_threshold_pct,
+            "drawdown_guard_triggered": dd_triggered,
+            "new_buy_allowed_under_stress": probe.approved,
+            "stress_gate_message": (
+                f"RISK GUARD TRIGGERED: Drawdown reaches {stressed_snap.drawdown_pct}% (>= {rules.drawdown_review_threshold_pct}% threshold); new BUY allocations halted."
+                if dd_triggered
+                else f"WITHIN TOLERANCE: Stressed drawdown {stressed_snap.drawdown_pct}% stays below {rules.drawdown_review_threshold_pct}% threshold."
+            ),
         }
 
     async def reset_portfolio(self, db: AsyncSession) -> dict[str, Any]:

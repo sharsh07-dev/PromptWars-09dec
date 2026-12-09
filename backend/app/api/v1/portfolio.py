@@ -19,6 +19,11 @@ class ProposeAllocationRequest(BaseModel):
     run_id: uuid.UUID | None = None
 
 
+class StressTestRequest(BaseModel):
+    market_drop_pct: float = Field(default=10.0, gt=0.0, le=60.0)
+    sector_filter: str | None = Field(default=None, max_length=120)
+
+
 def get_portfolio_service() -> PortfolioService:
     return PortfolioService()
 
@@ -78,6 +83,19 @@ async def propose_allocation(
         allocation_pct=payload.allocation_pct,
         quantity=payload.quantity,
         run_id=payload.run_id,
+    )
+
+
+@router.post("/stress-test")
+async def stress_test_portfolio(
+    payload: StressTestRequest,
+    db: AsyncSession = Depends(get_db),
+    service: PortfolioService = Depends(get_portfolio_service),
+) -> dict:
+    return await service.simulate_stress_test(
+        db,
+        market_drop_pct=payload.market_drop_pct,
+        sector_filter=payload.sector_filter,
     )
 
 

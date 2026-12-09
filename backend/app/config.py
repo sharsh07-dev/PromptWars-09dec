@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     # Phase 2: Filings & News Discovery endpoints
     nse_announcements_rss_url: str = "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"
     nse_financial_results_rss_url: str = "https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml"
+    rbi_press_rss_url: str = "https://www.rbi.org.in/pressreleases_rss.xml"
+    sebi_rss_url: str = "https://www.sebi.gov.in/sebirss.xml"
+    sec_company_tickers_url: str = "https://www.sec.gov/files/company_tickers.json"
+    sec_user_agent: str = "SignalDesk/1.0 (educational-research@signaldesk.local)"
     gdelt_doc_api_url: str = "https://api.gdeltproject.org/api/v2/doc/doc"
     google_news_rss_url: str = "https://news.google.com/rss/search"
     yahoo_rss_url: str = "https://feeds.finance.yahoo.com/rss/2.0/headline"
@@ -43,6 +47,12 @@ class Settings(BaseSettings):
         "nsearchives.nseindia.in",
         "www.nseindia.com",
         "www.bseindia.com",
+        "www.rbi.org.in",
+        "rbi.org.in",
+        "www.sebi.gov.in",
+        "sebi.gov.in",
+        "www.sec.gov",
+        "data.sec.gov",
     ]
 
     # Freshness & reliability policy (PRD Section 12)

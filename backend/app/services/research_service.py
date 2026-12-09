@@ -19,7 +19,7 @@ from app.db.models import (
     Source,
 )
 from app.providers.filings_provider import FilingsProvider, FundamentalsPackage
-from app.providers.news_provider import NewsDiscoveryResult, NewsProvider
+from app.providers.news_provider import NewsProvider
 from app.providers.nse_mcp import NSEMarketDataProvider
 from app.services.beginner_explainer import build_beginner_explanation
 from app.services.evidence_engine import (
@@ -31,6 +31,7 @@ from app.services.evidence_engine import (
 )
 from app.services.market_service import MarketService
 from app.services.price_research import PriceTechnicals, fetch_price_technicals
+from app.services.security_guard import SecurityGuard
 from app.services.sentiment import (
     MultiSourceSentimentSummary,
     SentimentSummary,
@@ -127,10 +128,17 @@ class ResearchService:
             or sym
         )
 
-        # Step 2: Discover news & official NSE filings in parallel using resolved company name
+        # Step 2: Discover news, NSE filings, and SEC EDGAR filings (for US-ADR Indian equities) in parallel
         news_task = self.news_provider.discover_company_news(sym, company_name=company_name)
         filings_task = self.filings_provider.fetch_nse_filings(sym, company_name=company_name, max_filings=3)
-        news_result, (filings, filings_status) = await asyncio.gather(news_task, filings_task)
+        sec_task = self.filings_provider.fetch_sec_filings(sym, company_name=company_name, max_filings=2)
+        news_result, (filings, filings_status), (sec_filings, sec_status) = await asyncio.gather(
+            news_task, filings_task, sec_task
+        )
+        all_filings = [*filings, *sec_filings]
+        filings = all_filings
+        if sec_filings:
+            filings_status = f"{filings_status}; SEC_EDGAR:{sec_status}"
 
         # Step 3: Create ResearchRun row
         run = ResearchRun(
@@ -369,7 +377,7 @@ class ResearchService:
             if not chunks_spec:
                 continue
             created_fil = await _register_doc_and_chunks(
-                source_type="exchange_filing",
+                source_type=fdoc.source_type,
                 publisher=fdoc.publisher,
                 reliability_tier="primary",
                 title=fdoc.title,
@@ -430,36 +438,60 @@ class ResearchService:
                     }
                 )
 
-        # Register Evidence D: News Articles & Score Sentiment
+        # Register Evidence D: News Articles & Score Sentiment (strictly sanitized via SecurityGuard)
         hash_to_ev_code: dict[str, str] = {}
         news_ev_codes: list[str] = []
+        sanitized_articles = []
         for art in news_result.articles[:15]:
+            title_scan = SecurityGuard.scan_and_sanitize(art.title)
+            snippet_scan = SecurityGuard.scan_and_sanitize(art.snippet)
+            if title_scan.injection_detected or snippet_scan.injection_detected:
+                db.add(
+                    AuditLog(
+                        event_type="news_prompt_injection_quarantined",
+                        severity="critical",
+                        actor="security_guard",
+                        symbol=sym,
+                        message=f"Quarantined injection patterns in news item '{title_scan.sanitized_text[:80]}'.",
+                        details={
+                            "url": art.url,
+                            "patterns": list(dict.fromkeys([*title_scan.patterns_matched, *snippet_scan.patterns_matched])),
+                        },
+                    )
+                )
+            safe_art = art.model_copy(
+                update={
+                    "title": title_scan.sanitized_text,
+                    "snippet": snippet_scan.sanitized_text,
+                }
+            )
+            sanitized_articles.append(safe_art)
             created_n = await _register_doc_and_chunks(
                 source_type="news_article",
-                publisher=art.publisher,
+                publisher=safe_art.publisher,
                 reliability_tier="discovery",
-                title=art.title,
-                document_url=art.url,
-                document_hash=art.document_hash,
+                title=safe_art.title,
+                document_url=safe_art.url,
+                document_hash=safe_art.document_hash,
                 reporting_period=None,
-                published_at=art.published_at,
-                retrieved_at=art.retrieved_at,
-                raw_text=f"{art.title}\n{art.snippet}",
-                metadata_json={"source_feed": art.source_feed, "domain": art.domain},
+                published_at=safe_art.published_at,
+                retrieved_at=safe_art.retrieved_at,
+                raw_text=f"{safe_art.title}\n{safe_art.snippet}",
+                metadata_json={"source_feed": safe_art.source_feed, "domain": safe_art.domain},
                 chunks_spec=[
                     {
                         "page_number": 1,
-                        "section": art.source_feed,
-                        "exact_excerpt": f"{art.title} — {art.snippet}",
-                        "structured_data": {"publisher": art.publisher, "source_feed": art.source_feed},
+                        "section": safe_art.source_feed,
+                        "exact_excerpt": f"{safe_art.title} — {safe_art.snippet}",
+                        "structured_data": {"publisher": safe_art.publisher, "source_feed": safe_art.source_feed},
                     }
                 ],
             )
             ev_code = created_n[0].evidence_code
-            hash_to_ev_code[art.document_hash] = ev_code
+            hash_to_ev_code[safe_art.document_hash] = ev_code
             news_ev_codes.append(ev_code)
 
-        sentiment_summary: SentimentSummary = analyze_news_sentiment(news_result.articles[:15], hash_to_ev_code)
+        sentiment_summary: SentimentSummary = analyze_news_sentiment(sanitized_articles, hash_to_ev_code)
         filing_score, filing_sent_items = analyze_filing_sentiment(filing_sentiment_inputs)
         multi_sentiment: MultiSourceSentimentSummary = combine_multi_source_sentiment(
             sentiment_summary, filing_score, filing_sent_items
@@ -545,6 +577,9 @@ class ResearchService:
         news_sentiment_payload = {
             "feed_status": news_result.feed_status,
             "duplicates_removed": news_result.duplicates_removed,
+            "canonical_source_count": news_result.canonical_source_count,
+            "coordinated_burst_detected": news_result.coordinated_burst_detected,
+            "syndication_clusters": news_result.syndication_clusters[:8],
             "sentiment": sentiment_summary.model_dump(mode="json"),
             "multi_source_sentiment": multi_sentiment.model_dump(mode="json"),
         }

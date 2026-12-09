@@ -30,10 +30,16 @@ export interface MarketShockRecord {
   };
   agent_response: {
     thesis_updated: boolean;
+    debate_executed?: boolean;
+    previous_run_id?: string | null;
+    updated_run_id?: string | null;
+    judge_direction?: string;
     bull_reaction: string;
     bear_reaction: string;
     quant_reaction: string;
     judge_decision: string;
+    forecast_before?: { direction: string; probability_outperform: number | null } | null;
+    forecast_after?: { direction: string; probability_outperform: number | null } | null;
   };
   portfolio_impact: {
     risk_limits_modified: boolean;
@@ -43,6 +49,8 @@ export interface MarketShockRecord {
   };
   audit_report: {
     timestamp: string;
+    source_url_verified?: boolean;
+    source_url_reason?: string | null;
     quarantined_fragments?: string[];
   };
   created_at: string;

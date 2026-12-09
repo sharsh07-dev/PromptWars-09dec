@@ -50,6 +50,21 @@ def build_evidence_dto_map(evidence_records: list[dict[str, Any]]) -> dict[str, 
     return mapping
 
 
+def _collect_brief_grounded_numbers(brief: EvidenceBrief | None) -> list[float]:
+    """Collect deterministic numerical metrics/counts present in the verified EvidenceBrief package."""
+    if brief is None:
+        return []
+    from app.services.evidence_engine import _flatten_numeric_values
+
+    vals: list[float] = []
+    vals.extend(_flatten_numeric_values(brief.market_summary))
+    vals.extend(_flatten_numeric_values(brief.fundamentals))
+    vals.extend(_flatten_numeric_values(brief.filings_summary))
+    vals.extend(_flatten_numeric_values(brief.news_sentiment))
+    vals.extend(_flatten_numeric_values(brief.verified_claims))
+    return vals
+
+
 def apply_claim_validation_gate(
     *,
     bull: AgentReport,
@@ -57,10 +72,12 @@ def apply_claim_validation_gate(
     quant: AgentReport,
     judge: JudgeDecision,
     evidence_by_code: dict[str, EvidenceRecordDTO],
+    brief: EvidenceBrief | None = None,
 ) -> tuple[AgentReport, AgentReport, AgentReport, JudgeDecision, DebateGateSummary]:
-    """Validate every agent argument against real EV_xxx evidence; reject unsupported claims."""
+    """Validate every agent argument against real EV_xxx evidence; reject unsupported claims and ungrounded figures."""
     total = verified = unverified = contradicted = hallucinations = 0
     rejected: list[str] = list(judge.rejected_claims)
+    aux_numbers = _collect_brief_grounded_numbers(brief)
 
     for report in (bull, bear, quant):
         for arg in report.arguments:
@@ -69,6 +86,8 @@ def apply_claim_validation_gate(
                 claim_text=arg.claim,
                 claim_type="factual" if arg.claim_type in {"factual", "analytical"} else "factual",
                 evidence_ids=arg.evidence_ids,
+                verify_text_grounding=True,
+                auxiliary_grounded_numbers=aux_numbers,
             )
             res = ClaimValidator.validate_claim(candidate, evidence_by_code)
             arg.verification_status = res.verification_status
@@ -113,15 +132,45 @@ def create_research_debate_graph(researcher: MultiAgentResearcher | None = None)
         return {"evidence_by_code": ev_map}
 
     async def bull_node(state: ResearchState) -> dict[str, Any]:
-        rep = await agent_runner.run_bull(state["brief"])
+        try:
+            rep = await agent_runner.run_bull(state["brief"])
+        except Exception as exc:
+            rep = AgentReport(
+                agent="bull_researcher",
+                role="Bull / Growth Analyst",
+                summary=f"Bull agent degraded due to execution error ({type(exc).__name__}); other analysts and Judge remain active.",
+                execution_mode="failed",
+                error_detail=str(exc),
+                unresolved_questions=["Bull agent could not execute; rerun once provider recovers."],
+            )
         return {"bull_analysis": rep}
 
     async def bear_node(state: ResearchState) -> dict[str, Any]:
-        rep = await agent_runner.run_bear(state["brief"])
+        try:
+            rep = await agent_runner.run_bear(state["brief"])
+        except Exception as exc:
+            rep = AgentReport(
+                agent="bear_researcher",
+                role="Bear / Risk Analyst",
+                summary=f"Bear agent degraded due to execution error ({type(exc).__name__}); other analysts and Judge remain active.",
+                execution_mode="failed",
+                error_detail=str(exc),
+                unresolved_questions=["Bear agent could not execute; rerun once provider recovers."],
+            )
         return {"bear_analysis": rep}
 
     async def quant_node(state: ResearchState) -> dict[str, Any]:
-        rep = await agent_runner.run_quant(state["brief"])
+        try:
+            rep = await agent_runner.run_quant(state["brief"])
+        except Exception as exc:
+            rep = AgentReport(
+                agent="quant_researcher",
+                role="Quantitative / Macro Analyst",
+                summary=f"Quant agent degraded due to execution error ({type(exc).__name__}); other analysts and Judge remain active.",
+                execution_mode="failed",
+                error_detail=str(exc),
+                unresolved_questions=["Quant agent could not execute; rerun once provider recovers."],
+            )
         return {"quant_analysis": rep}
 
     async def judge_node(state: ResearchState) -> dict[str, Any]:
@@ -131,6 +180,13 @@ def create_research_debate_graph(researcher: MultiAgentResearcher | None = None)
             state["bear_analysis"],
             state["quant_analysis"],
         )
+        degraded = [
+            rep.agent
+            for rep in (state["bull_analysis"], state["bear_analysis"], state["quant_analysis"])
+            if rep.execution_mode in {"failed", "fallback_after_llm_error"}
+        ]
+        if degraded:
+            decision.degraded_agents = list(dict.fromkeys([*decision.degraded_agents, *degraded]))
         return {"judge_decision": decision}
 
     async def claim_validation_gate(state: ResearchState) -> dict[str, Any]:
@@ -140,6 +196,7 @@ def create_research_debate_graph(researcher: MultiAgentResearcher | None = None)
             quant=state["quant_analysis"],
             judge=state["judge_decision"],
             evidence_by_code=state["evidence_by_code"],
+            brief=state.get("brief"),
         )
         return {
             "bull_analysis": bull,

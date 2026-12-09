@@ -18,7 +18,7 @@ export function MarketOverviewPanel() {
     return (
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[1, 2, 3, 4].map((n) => (
-          <div key={n} className="h-28 animate-pulse rounded-xl border border-slate-800 bg-slate-900/60" />
+          <div key={n} className="h-28 animate-pulse rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF]" />
         ))}
       </div>
     );
@@ -26,17 +26,17 @@ export function MarketOverviewPanel() {
 
   if (isError || !data) {
     return (
-      <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-5 text-sm text-rose-200">
-        <p className="font-semibold">Live NSE market overview unavailable</p>
-        <p className="mt-1 text-rose-300/90">
-          {error instanceof Error ? error.message : "Could not reach NSE MCP provider."}
+      <div className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-5 text-sm text-[#B91C1C]">
+        <p className="font-bold">Live NSE market overview unavailable</p>
+        <p className="mt-1 text-[#991B1B]">
+          {error instanceof Error ? error.message : "Could not reach live NSE market data."}
         </p>
         <button
           type="button"
           onClick={() => refetch()}
-          className="mt-3 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/30"
+          className="mt-3 rounded-full bg-[#111111] px-4 py-1.5 text-xs font-bold text-[#FFFFFF] hover:bg-[#5D6E1E]"
         >
-          Retry NSE MCP
+          Retry Connection
         </button>
       </div>
     );
@@ -51,16 +51,17 @@ export function MarketOverviewPanel() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-100">Indian Market Overview</h2>
-          <p className="text-xs text-slate-400">
-            Source: {data.provider} · Retrieved {formatTimestamp(data.fetched_at)} · Near real-time (~1–3m delayed)
+          <h2 className="text-lg font-extrabold tracking-tight text-[#111111]">Indian Market Overview</h2>
+          <p className="text-xs font-medium text-[#595959]">
+            Source: <span className="font-semibold text-[#5D6E1E]">{data.provider}</span> · Retrieved{" "}
+            {formatTimestamp(data.fetched_at)} · Near real-time (~1–3m delayed)
           </p>
         </div>
         <button
           type="button"
           onClick={() => refetch()}
           disabled={isFetching}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 hover:bg-slate-800 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#8E8E8E]/60 bg-[#FFFFFF] px-4 py-2 text-xs font-bold text-[#111111] transition hover:border-[#111111] hover:bg-[#E5E5E5]/40 disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
           Refresh
@@ -74,22 +75,22 @@ export function MarketOverviewPanel() {
           return (
             <div
               key={idx.index_name}
-              className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 transition hover:border-slate-700"
+              className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-4 shadow-xs transition hover:border-[#849C28]"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#595959]">
                     {idx.index_name}
                   </p>
-                  <p className="mt-1 text-2xl font-bold tabular-nums text-slate-100">
+                  <p className="mt-1 text-2xl font-extrabold tabular-nums text-[#111111]">
                     {formatNumber(idx.last)}
                   </p>
                 </div>
                 <span
-                  className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
+                  className={`inline-flex items-center gap-0.5 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
                     positive
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : "bg-rose-500/15 text-rose-300"
+                      ? "bg-[#C4EB2B] text-[#111111]"
+                      : "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
                   }`}
                 >
                   {positive ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
@@ -97,10 +98,13 @@ export function MarketOverviewPanel() {
                   {formatNumber(idx.percent_change)}%
                 </span>
               </div>
-              <div className="mt-2 flex items-center justify-between text-xs text-slate-400 tabular-nums">
+              <div className="mt-3 flex items-center justify-between border-t border-[#E5E5E5] pt-2.5 text-xs font-medium text-[#595959] tabular-nums">
                 <span>
-                  Change: {positive ? "+" : ""}
-                  {formatNumber(idx.change)}
+                  Change:{" "}
+                  <strong className={positive ? "text-[#5D6E1E]" : "text-[#B91C1C]"}>
+                    {positive ? "+" : ""}
+                    {formatNumber(idx.change)}
+                  </strong>
                 </span>
                 <span>Prev: {formatNumber(idx.previous_close)}</span>
               </div>
@@ -111,60 +115,63 @@ export function MarketOverviewPanel() {
 
       {/* Market Breadth + Watchlist */}
       <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
+        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs lg:col-span-2">
           <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-              <Activity className="h-4 w-4 text-sky-400" />
+            <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#111111]">
+              <Activity className="h-4 w-4 text-[#5D6E1E]" />
               NSE Market Breadth {breadth?.trade_date ? `(${breadth.trade_date})` : ""}
             </h3>
             {breadth?.ad_ratio !== null && breadth?.ad_ratio !== undefined && (
-              <span className="text-xs text-slate-400">A/D Ratio: {breadth.ad_ratio}</span>
+              <span className="rounded-full bg-[#E5E5E5] px-2.5 py-0.5 text-xs font-bold text-[#111111]">
+                A/D Ratio: {breadth.ad_ratio}
+              </span>
             )}
           </div>
           {breadth ? (
-            <div className="mt-4 space-y-3">
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-800">
-                <div className="bg-emerald-500" style={{ width: `${advPct}%` }} />
-                <div className="bg-rose-500" style={{ width: `${decPct}%` }} />
+            <div className="mt-4 space-y-4">
+              {/* Electric Lime Advances + Slate/Rose Declines on Light Ash Track */}
+              <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
+                <div className="bg-[#C4EB2B]" style={{ width: `${advPct}%` }} />
+                <div className="bg-[#111111]/75" style={{ width: `${decPct}%` }} />
               </div>
               <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                <div>
-                  <span className="text-slate-400">Advances</span>
-                  <p className="text-base font-semibold text-emerald-300 tabular-nums">
+                <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+                  <span className="font-semibold text-[#595959]">Advances</span>
+                  <p className="mt-0.5 text-base font-extrabold text-[#5D6E1E] tabular-nums">
                     {breadth.advances.toLocaleString("en-IN")}
                   </p>
                 </div>
-                <div>
-                  <span className="text-slate-400">Declines</span>
-                  <p className="text-base font-semibold text-rose-300 tabular-nums">
+                <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+                  <span className="font-semibold text-[#595959]">Declines</span>
+                  <p className="mt-0.5 text-base font-extrabold text-[#B91C1C] tabular-nums">
                     {breadth.declines.toLocaleString("en-IN")}
                   </p>
                 </div>
-                <div>
-                  <span className="text-slate-400">Unchanged</span>
-                  <p className="text-base font-semibold text-slate-300 tabular-nums">
+                <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+                  <span className="font-semibold text-[#595959]">Unchanged</span>
+                  <p className="mt-0.5 text-base font-extrabold text-[#111111] tabular-nums">
                     {breadth.unchanged.toLocaleString("en-IN")}
                   </p>
                 </div>
-                <div>
-                  <span className="text-slate-400">Total Volume</span>
-                  <p className="text-base font-semibold text-slate-100 tabular-nums">
+                <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
+                  <span className="font-semibold text-[#595959]">Total Volume</span>
+                  <p className="mt-0.5 text-base font-extrabold text-[#111111] tabular-nums">
                     {formatCompactNumber(breadth.total_volume)}
                   </p>
                 </div>
               </div>
             </div>
           ) : (
-            <p className="mt-3 text-xs text-slate-400">Market breadth data unavailable.</p>
+            <p className="mt-3 text-xs text-[#595959]">Market breadth data unavailable.</p>
           )}
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <h3 className="text-sm font-semibold text-slate-200">Your Watchlist</h3>
+        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
+          <h3 className="text-sm font-extrabold text-[#111111]">Your Watchlist</h3>
           {watchlist.length === 0 ? (
-            <p className="mt-3 text-xs text-slate-400">
+            <div className="mt-3 rounded-xl border border-dashed border-[#8E8E8E]/60 bg-[#F8F8F8] p-4 text-xs text-[#595959]">
               No saved symbols yet. Search for any NSE stock or pick a mover below to inspect and star it.
-            </p>
+            </div>
           ) : (
             <div className="mt-3 flex flex-wrap gap-2">
               {watchlist.map((sym) => (
@@ -172,7 +179,7 @@ export function MarketOverviewPanel() {
                   key={sym}
                   type="button"
                   onClick={() => setSelectedSymbol(sym)}
-                  className="rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs font-semibold text-sky-300 hover:border-sky-500/50 hover:bg-slate-800"
+                  className="rounded-full border border-[#111111] bg-[#C4EB2B] px-3 py-1 text-xs font-extrabold text-[#111111] transition hover:bg-[#111111] hover:text-[#FFFFFF]"
                 >
                   {sym}
                 </button>
@@ -184,26 +191,26 @@ export function MarketOverviewPanel() {
 
       {/* Top Gainers & Losers */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-emerald-300">
-            <TrendingUp className="h-4 w-4" />
+        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-[#5D6E1E]">
+            <TrendingUp className="h-4 w-4 text-[#849C28]" />
             NIFTY 50 Top Gainers
           </h3>
-          <div className="divide-y divide-slate-800/80">
+          <div className="divide-y divide-[#E5E5E5]">
             {data.gainers.map((m) => (
               <button
                 key={m.symbol}
                 type="button"
                 onClick={() => setSelectedSymbol(m.symbol)}
-                className="flex w-full items-center justify-between py-2.5 text-left text-sm transition hover:bg-slate-800/40 px-2 rounded"
+                className="flex w-full items-center justify-between rounded-lg px-2 py-2.5 text-left text-sm transition hover:bg-[#C4EB2B]/20"
               >
                 <div>
-                  <span className="font-semibold text-slate-100">{m.symbol}</span>
-                  {m.turnover && <span className="ml-2 text-xs text-slate-500">₹{m.turnover}</span>}
+                  <span className="font-bold text-[#111111]">{m.symbol}</span>
+                  {m.turnover && <span className="ml-2 text-xs text-[#595959]">₹{m.turnover}</span>}
                 </div>
                 <div className="text-right tabular-nums">
-                  <span className="font-medium text-slate-200">₹{formatNumber(m.ltp)}</span>
-                  <span className="ml-2 text-xs font-semibold text-emerald-300">
+                  <span className="font-semibold text-[#111111]">₹{formatNumber(m.ltp)}</span>
+                  <span className="ml-2 rounded-full bg-[#C4EB2B] px-2 py-0.5 text-xs font-bold text-[#111111]">
                     +{formatNumber(m.percent_change)}%
                   </span>
                 </div>
@@ -212,26 +219,26 @@ export function MarketOverviewPanel() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-rose-300">
+        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-[#B91C1C]">
             <TrendingDown className="h-4 w-4" />
             NIFTY 50 Top Losers
           </h3>
-          <div className="divide-y divide-slate-800/80">
+          <div className="divide-y divide-[#E5E5E5]">
             {data.losers.map((m) => (
               <button
                 key={m.symbol}
                 type="button"
                 onClick={() => setSelectedSymbol(m.symbol)}
-                className="flex w-full items-center justify-between py-2.5 text-left text-sm transition hover:bg-slate-800/40 px-2 rounded"
+                className="flex w-full items-center justify-between rounded-lg px-2 py-2.5 text-left text-sm transition hover:bg-[#F8F8F8]"
               >
                 <div>
-                  <span className="font-semibold text-slate-100">{m.symbol}</span>
-                  {m.turnover && <span className="ml-2 text-xs text-slate-500">₹{m.turnover}</span>}
+                  <span className="font-bold text-[#111111]">{m.symbol}</span>
+                  {m.turnover && <span className="ml-2 text-xs text-[#595959]">₹{m.turnover}</span>}
                 </div>
                 <div className="text-right tabular-nums">
-                  <span className="font-medium text-slate-200">₹{formatNumber(m.ltp)}</span>
-                  <span className="ml-2 text-xs font-semibold text-rose-300">
+                  <span className="font-semibold text-[#111111]">₹{formatNumber(m.ltp)}</span>
+                  <span className="ml-2 rounded-full border border-[#FECACA] bg-[#FEF2F2] px-2 py-0.5 text-xs font-bold text-[#B91C1C]">
                     {formatNumber(m.percent_change)}%
                   </span>
                 </div>
@@ -243,4 +250,3 @@ export function MarketOverviewPanel() {
     </div>
   );
 }
-
