@@ -1,0 +1,82 @@
+name: SignalDesk CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: pip install -e ".[dev]"
+      - name: Verify zero AST unused imports
+        run: |
+          python - <<'PY'
+          import ast, pathlib
+          unused = []
+          for path in sorted(pathlib.Path("app").rglob("*.py")):
+              src = path.read_text()
+              tree = ast.parse(src, str(path))
+              used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+              for node in tree.body:
+                  if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+                      if isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
+                          for elt in node.value.elts:
+                              if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                  used.add(elt.value)
+              lines = src.splitlines()
+              for node in tree.body:
+                  line_txt = lines[node.lineno - 1] if node.lineno - 1 < len(lines) else ""
+                  if "noqa: F401" in line_txt:
+                      continue
+                  if isinstance(node, (ast.Import, ast.ImportFrom)):
+                      for a in node.names:
+                          name = a.asname or (a.name.split(".")[0] if isinstance(node, ast.Import) else a.name)
+                          if name != "*" and name not in used:
+                              unused.append((str(path), node.lineno, name))
+          assert not unused, f"Unused imports: {unused}"
+          print("AST unused imports: 0")
+          PY
+      - name: Run pytest suite
+        run: pytest -v
+
+  serverless-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run Vercel serverless API tests
+        run: node --test api/tests/serverless.test.mjs
+
+  frontend-tests-and-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Run TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Run Vitest & axe-core WCAG tests
+        run: npm test
+      - name: Build production bundle
+        run: npm run build
