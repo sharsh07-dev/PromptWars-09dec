@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.agents.llm_adapter import ProviderIndependentLLMAdapter
 from app.api.v1 import (
     companies_router,
     evidence_router,
@@ -115,7 +116,8 @@ async def health_check() -> dict:
 
     return {
         "status": "ok" if db_ok else "degraded",
-        "phase": settings.current_phase,
+        "phase": "live",
         "database": "connected" if db_ok else "error",
         "provider": "NSE_MCP",
+        "llm_providers": ProviderIndependentLLMAdapter(settings).provider_chain(),
     }

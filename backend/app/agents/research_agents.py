@@ -71,7 +71,8 @@ class MultiAgentResearcher:
         )
         if llm_res is not None:
             llm_res.agent = "bull_researcher"
-            llm_res.model_info = self.llm.model_label()
+            if not llm_res.model_info or llm_res.model_info == "deterministic_evidence_v1":
+                llm_res.model_info = self.llm.model_label()
             llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res
@@ -94,7 +95,8 @@ class MultiAgentResearcher:
         )
         if llm_res is not None:
             llm_res.agent = "bear_researcher"
-            llm_res.model_info = self.llm.model_label()
+            if not llm_res.model_info or llm_res.model_info == "deterministic_evidence_v1":
+                llm_res.model_info = self.llm.model_label()
             llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res
@@ -117,7 +119,8 @@ class MultiAgentResearcher:
         )
         if llm_res is not None:
             llm_res.agent = "quant_researcher"
-            llm_res.model_info = self.llm.model_label()
+            if not llm_res.model_info or llm_res.model_info == "deterministic_evidence_v1":
+                llm_res.model_info = self.llm.model_label()
             llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res
@@ -154,7 +157,8 @@ class MultiAgentResearcher:
         )
         if llm_res is not None:
             llm_res.agent = "judge_agent"
-            llm_res.model_info = self.llm.model_label()
+            if not llm_res.model_info or llm_res.model_info == "deterministic_evidence_v1":
+                llm_res.model_info = self.llm.model_label()
             llm_res.execution_mode = "llm"
             llm_res.execution_ms = int((time.perf_counter() - t0) * 1000)
             return llm_res

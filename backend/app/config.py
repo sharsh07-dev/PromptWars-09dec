@@ -14,12 +14,17 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     current_phase: str = "Phase 6 — PWA and Final Polish"
 
-    # Optional provider-independent LLM settings (falls back to deterministic evidence-grounded synthesizer when unset)
-    llm_provider: str = "auto"  # auto | openai | gemini | deterministic
+    # Optional provider-independent LLM settings (cascades Gemini <-> Groq/Grok -> OpenAI -> deterministic fallback)
+    llm_provider: str = "auto"  # auto | gemini | groq | grok | openai | deterministic
     llm_model: str = "gpt-4o-mini"
-    gemini_model: str = "gemini-2.0-flash"
+    gemini_model: str = "gemini-2.5-flash"
+    groq_model: str = "openai/gpt-oss-120b"
+    grok_model: str = "grok-3-mini"
     openai_api_key: str | None = None
     gemini_api_key: str | None = None
+    groq_api_key: str | None = None
+    grok_api_key: str | None = None
+    xai_api_key: str | None = None
 
     # PostgreSQL (matches local Postgres 14 default on macOS)
     database_url: str = "postgresql+asyncpg://harshshinde@localhost:5432/signaldesk"

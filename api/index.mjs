@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { generateStructuredJson, getProviderChain } from "./_lib/llm.mjs";
 import {
   discoverNews,
   fetchAndVerifyPrimaryUrl,
@@ -331,9 +332,67 @@ async function runDebateFlow(runId) {
     return ev ? [{ evidence_code: eid, document_title: ev.document_title, document_url: ev.document_url, document_hash: ev.document_hash, publisher: ev.publisher, passage: ev.exact_excerpt, retrieved_at: ev.retrieved_at }] : [];
   };
 
+  const llmBrief = {
+    symbol: run.symbol,
+    company: run.market_summary?.company_name || run.symbol,
+    quote,
+    technicals: tech,
+    sentiment: sent,
+    evidence: (run.evidence || []).slice(0, 12).map((e) => ({
+      evidence_code: e.evidence_code,
+      source_type: e.source_type,
+      publisher: e.publisher,
+      excerpt: String(e.exact_excerpt || "").slice(0, 220),
+    })),
+  };
+
+  const validCodes = new Set((run.evidence || []).map((e) => e.evidence_code));
+  const normalizeArgs = (args) =>
+    (Array.isArray(args) ? args : []).slice(0, 4).map((a) => {
+      const evIds = (Array.isArray(a?.evidence_ids) ? a.evidence_ids : []).filter((id) => validCodes.has(id));
+      const isValid = evIds.length > 0;
+      return {
+        claim: String(a?.claim || "Analytical observation grounded in retrieved brief."),
+        claim_type: ["factual", "derived", "analytical"].includes(a?.claim_type) ? a.claim_type : "analytical",
+        evidence_ids: evIds,
+        citations: evIds.flatMap((id) => mkCit(id)),
+        reasoning: String(a?.reasoning || "Supported by retrieved evidence packet."),
+        confidence: typeof a?.confidence === "number" ? Math.max(0, Math.min(1, a.confidence)) : 0.72,
+        verification_status: isValid ? "VERIFIED" : "HALLUCINATION",
+        is_hallucination: !isValid,
+        validation_notes: isValid ? `Grounded in ${evIds.join(", ")}.` : "Rejected: missing valid EV_xxx citation.",
+      };
+    });
+
+  const makeLlmAgent = async (agentName, roleTitle, focusInstruction, detFallback) => {
+    const t0 = Date.now();
+    if (getProviderChain().length === 0) return detFallback;
+    const res = await generateStructuredJson({
+      systemPrompt:
+        `You are ${roleTitle} (${agentName}) on an institutional Indian equity research desk. ${focusInstruction} ` +
+        `Cite ONLY exact evidence_code values present in brief.evidence. Return JSON: ` +
+        `{"summary": string, "arguments": [{"claim": string, "claim_type": "factual"|"derived"|"analytical", "evidence_ids": [string], "reasoning": string, "confidence": number}], "risks_acknowledged": [string], "unresolved_questions": [string], "assumptions": [string]}.`,
+      userPayload: JSON.stringify(llmBrief),
+    });
+    if (!res?.data || !res.data.summary) return detFallback;
+    const args = normalizeArgs(res.data.arguments);
+    return {
+      agent: agentName,
+      role: roleTitle,
+      summary: String(res.data.summary),
+      arguments: args.length ? args : detFallback.arguments,
+      risks_acknowledged: Array.isArray(res.data.risks_acknowledged) && res.data.risks_acknowledged.length ? res.data.risks_acknowledged.map(String) : detFallback.risks_acknowledged,
+      unresolved_questions: Array.isArray(res.data.unresolved_questions) && res.data.unresolved_questions.length ? res.data.unresolved_questions.map(String) : detFallback.unresolved_questions,
+      assumptions: Array.isArray(res.data.assumptions) && res.data.assumptions.length ? res.data.assumptions.map(String) : detFallback.assumptions,
+      model_info: res.model_info,
+      execution_mode: "llm",
+      execution_ms: Date.now() - t0,
+    };
+  };
+
   const rel3m = tech.relative_strength_3m_pct || 0;
   const vol = tech.annualized_volatility_pct || 0;
-  const bull = {
+  const detBull = {
     agent: "bull_researcher",
     role: "Bull / Growth Analyst",
     summary: `Constructive thesis on ${run.symbol} grounded on verified price momentum and disclosures.`,
@@ -353,7 +412,7 @@ async function runDebateFlow(runId) {
     model_info: "evidence_grounded_v1",
     execution_ms: 12,
   };
-  const bear = {
+  const detBear = {
     agent: "bear_researcher",
     role: "Bear / Risk Analyst",
     summary: `Risk-aware review highlighting ${run.symbol} volatility (${vol}%) and dispersion in headlines.`,
@@ -373,7 +432,7 @@ async function runDebateFlow(runId) {
     model_info: "evidence_grounded_v1",
     execution_ms: 11,
   };
-  const quant = {
+  const detQuant = {
     agent: "quant_researcher",
     role: "Quantitative Researcher",
     summary: `Quantitative synthesis across SMA-20 (₹${tech.sma_20 ?? "n/a"}), volatility (${vol}%), and 3M excess return (${rel3m}%).`,
@@ -394,6 +453,12 @@ async function runDebateFlow(runId) {
     execution_ms: 10,
   };
 
+  const [bull, bear, quant] = await Promise.all([
+    makeLlmAgent("bull_researcher", "Bull / Growth Analyst", "Identify upside catalysts, fundamentals, and relative strength grounded in evidence.", detBull),
+    makeLlmAgent("bear_researcher", "Bear / Risk Analyst", "Challenge optimistic assumptions and highlight volatility, margin pressure, and negative coverage.", detBear),
+    makeLlmAgent("quant_researcher", "Quantitative Researcher", "Focus strictly on technical indicators, relative return vs NIFTY 50, volatility, and sentiment statistics.", detQuant),
+  ]);
+
   let score = 0;
   if (rel3m > 2) score++;
   else if (rel3m < -2) score--;
@@ -402,7 +467,7 @@ async function runDebateFlow(runId) {
   else if ((sent.overall_score || 0) <= -0.1) score--;
   const direction = score >= 2 ? "BULLISH" : score <= -2 ? "BEARISH" : "NEUTRAL";
 
-  const judge = {
+  const detJudge = {
     agent: "judge_agent",
     direction,
     final_thesis: `Balanced Consensus (${direction}) for ${run.symbol}: 3M excess return vs NIFTY 50 stands at ${rel3m}%, annualized volatility at ${vol}%, and news sentiment at ${sent.overall_score ?? 0}.`,
@@ -424,6 +489,41 @@ async function runDebateFlow(runId) {
     execution_ms: 9,
   };
 
+  let judge = detJudge;
+  if (getProviderChain().length > 0) {
+    const jt0 = Date.now();
+    const jRes = await generateStructuredJson({
+      systemPrompt:
+        `You are the Consensus Judge reviewing Bull, Bear, and Quant reports alongside verified evidence. ` +
+        `Preserve unresolved disagreements explicitly and never invent new EV_xxx IDs. Return JSON: ` +
+        `{"direction": "BULLISH"|"BEARISH"|"NEUTRAL", "final_thesis": string, "areas_of_agreement": [string], "strongest_arguments": [string], "unresolved_uncertainties": [string], "reasoning": string, "evidence_ids": [string]}.`,
+      userPayload: JSON.stringify({ symbol: run.symbol, bull: bull.summary, bear: bear.summary, quant: quant.summary, valid_evidence_codes: [...validCodes] }),
+    });
+    if (jRes?.data?.final_thesis) {
+      const dir = ["BULLISH", "BEARISH", "NEUTRAL"].includes(jRes.data.direction) ? jRes.data.direction : direction;
+      const evIds = (Array.isArray(jRes.data.evidence_ids) ? jRes.data.evidence_ids : []).filter((id) => validCodes.has(id));
+      judge = {
+        ...detJudge,
+        direction: dir,
+        final_thesis: String(jRes.data.final_thesis),
+        areas_of_agreement: Array.isArray(jRes.data.areas_of_agreement) && jRes.data.areas_of_agreement.length ? jRes.data.areas_of_agreement.map(String) : detJudge.areas_of_agreement,
+        strongest_arguments: Array.isArray(jRes.data.strongest_arguments) && jRes.data.strongest_arguments.length ? jRes.data.strongest_arguments.map(String) : detJudge.strongest_arguments,
+        unresolved_uncertainties: Array.isArray(jRes.data.unresolved_uncertainties) && jRes.data.unresolved_uncertainties.length ? jRes.data.unresolved_uncertainties.map(String) : detJudge.unresolved_uncertainties,
+        reasoning: String(jRes.data.reasoning || detJudge.reasoning),
+        evidence_ids: evIds.length ? evIds : detJudge.evidence_ids,
+        model_info: jRes.model_info,
+        execution_ms: Date.now() - jt0,
+      };
+    }
+  }
+
+  const allArgs = [...bull.arguments, ...bear.arguments, ...quant.arguments];
+  const verifiedCount = allArgs.filter((a) => a.verification_status === "VERIFIED").length;
+  const halluCount = allArgs.length - verifiedCount;
+  if (halluCount > 0) {
+    judge.rejected_claims = allArgs.filter((a) => a.is_hallucination).map((a) => `HALLUCINATION: ${a.claim}`);
+  }
+
   // Commit calibrated 4-week forecast using live 18M Bhavcopy history
   const forecast = await commitForecastFlow(run.symbol, runId);
 
@@ -436,10 +536,11 @@ async function runDebateFlow(runId) {
     quant,
     judge,
     gate_summary: {
-      total_agent_claims: bull.arguments.length + bear.arguments.length + quant.arguments.length,
-      verified_claims: bull.arguments.length + bear.arguments.length + quant.arguments.length,
+      total_agent_claims: allArgs.length,
+      verified_claims: verifiedCount,
       unverified_claims: 0,
       contradicted_claims: 0,
+      hallucination_claims: halluCount,
       disagreements_preserved: 1,
     },
     forecast,
@@ -547,6 +648,7 @@ export default async function handler(req, res) {
         phase: "live",
         database: "connected",
         provider: "NSE_MCP",
+        llm_providers: getProviderChain(),
       });
     }
 

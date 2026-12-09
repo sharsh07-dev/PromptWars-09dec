@@ -155,7 +155,9 @@ async def test_langgraph_workflow_runs_agents_in_parallel_and_preserves_disagree
             await asyncio.sleep(0.12)
             return await super().run_quant(b)
 
-    graph = create_research_debate_graph(TimedResearcher())
+    graph = create_research_debate_graph(
+        TimedResearcher(llm=ProviderIndependentLLMAdapter(Settings(llm_provider="deterministic")))
+    )
     t0 = time.perf_counter()
     final_state = await graph.ainvoke({"run_id": brief.run_id, "symbol": brief.symbol, "brief": brief})
     elapsed = time.perf_counter() - t0

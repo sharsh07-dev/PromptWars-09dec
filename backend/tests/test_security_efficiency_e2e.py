@@ -181,3 +181,81 @@ async def test_index_history_ttl_cache_deduplicates_mcp_calls_while_quotes_stay_
     await provider.get_quote("INFY")
     await provider.get_quote("INFY")
     assert mock_quote.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_llm_adapter_cascades_gemini_to_groq_and_groq_to_gemini():
+    import httpx
+    import respx
+    from app.agents.llm_adapter import ProviderIndependentLLMAdapter
+    from app.agents.schemas import AgentReport
+
+    valid_groq = AgentReport(
+        agent="bull_researcher",
+        role="Bull / Growth Analyst",
+        summary="Groq fallback synthesis succeeded cleanly.",
+        arguments=[],
+    ).model_dump_json()
+
+    # 1) Gemini fails (429 / 500) -> falls back seamlessly to Groq (gsk_ key)
+    s_gem_first = Settings(
+        llm_provider="auto",
+        gemini_api_key="AQ.test-gemini-key",
+        grok_api_key="gsk_test-groq-key",
+    )
+    adapter = ProviderIndependentLLMAdapter(settings=s_gem_first)
+    assert adapter.provider_chain() == ["gemini", "groq"]
+
+    with respx.mock() as mock:
+        mock.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        ).mock(return_value=httpx.Response(503, json={"error": "upstream unavailable"}))
+        mock.post("https://api.groq.com/openai/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json={"choices": [{"message": {"content": valid_groq}}]})
+        )
+        res = await adapter.generate_structured(
+            system_prompt="sys",
+            user_payload="usr",
+            schema=AgentReport,
+            max_retries=1,
+        )
+
+    assert res is not None
+    assert res.summary == "Groq fallback synthesis succeeded cleanly."
+    assert res.model_info == "groq:openai/gpt-oss-120b"
+    assert res.execution_mode == "llm"
+
+    # 2) Groq fails -> falls back seamlessly to Gemini
+    valid_gem = AgentReport(
+        agent="bear_researcher",
+        role="Bear / Risk Analyst",
+        summary="Gemini fallback synthesis succeeded cleanly.",
+        arguments=[],
+    ).model_dump_json()
+    s_groq_first = Settings(
+        llm_provider="groq",
+        gemini_api_key="AQ.test-gemini-key",
+        groq_api_key="gsk_test-groq-key",
+    )
+    adapter2 = ProviderIndependentLLMAdapter(settings=s_groq_first)
+    assert adapter2.provider_chain() == ["groq", "gemini"]
+
+    with respx.mock() as mock:
+        mock.post("https://api.groq.com/openai/v1/chat/completions").mock(
+            return_value=httpx.Response(429, json={"error": "rate_limit"})
+        )
+        mock.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        ).mock(return_value=httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": valid_gem}]}}]}))
+        res2 = await adapter2.generate_structured(
+            system_prompt="sys",
+            user_payload="usr",
+            schema=AgentReport,
+            max_retries=0,
+        )
+
+    assert res2 is not None
+    assert res2.summary == "Gemini fallback synthesis succeeded cleanly."
+    assert res2.model_info == "gemini:gemini-2.5-flash"
+    assert res2.execution_mode == "llm"
+
