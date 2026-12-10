@@ -42,7 +42,7 @@ RUMOUR_RED_FLAGS = (
     "secretly",
 )
 
-MACRO_ACTION_TOKENS = {"hike", "hikes", "raised", "raises", "cut", "cuts", "reduced", "unchanged", "hold", "holds", "emergency", "bps", "basis"}
+MACRO_ACTION_TOKENS = {"hike", "hikes", "hiked", "raised", "raises", "cut", "cuts", "reduced", "unchanged", "hold", "holds", "emergency", "bps", "basis", "tightening", "liquidity"}
 
 
 def _extract_keywords(text: str) -> set[str]:
@@ -56,7 +56,25 @@ def _extract_keywords(text: str) -> set[str]:
 
 
 def _extract_numeric_tokens(text: str) -> set[str]:
-    return set(re.findall(r"\b\d+(?:\.\d+)?\b", text or ""))
+    nums: set[str] = set()
+    for raw in re.findall(r"\b\d+(?:\.\d+)?\b", text or ""):
+        try:
+            fval = float(raw)
+            nums.add(str(int(fval)) if fval.is_integer() else str(fval))
+        except ValueError:
+            nums.add(raw)
+    return nums
+
+
+def _numbers_confirmed(claim_nums: set[str], target_nums: set[str]) -> bool:
+    """Require every material (non-calendar-year) numeric token in a claim to appear in the reference source."""
+    if not claim_nums:
+        return True
+    if not target_nums:
+        return False
+    material = {n for n in claim_nums if not (n.isdigit() and 2000 <= int(n) <= 2035)}
+    required = material if material else claim_nums
+    return required.issubset(target_nums)
 
 
 class RumourVerificationResult(BaseModel):
@@ -100,11 +118,11 @@ class RumourVerifier:
             elif source_url_verified and source_url_text:
                 fetched_kw = _extract_keywords(source_url_text)
                 fetched_nums = _extract_numeric_tokens(source_url_text)
-                if len(claim_kw & fetched_kw) >= 2 and ((not claim_nums) or bool(claim_nums & fetched_nums)):
+                if len(claim_kw & fetched_kw) >= 2 and _numbers_confirmed(claim_nums, fetched_nums):
                     primary_url_ok = True
                 else:
                     url_reject_reason = (
-                        "Fetched primary URL content does not confirm the specific claim keywords or numbers."
+                        "Fetched primary URL content does not confirm all specific claim keywords or numbers."
                     )
             else:
                 url_reject_reason = (
@@ -117,7 +135,7 @@ class RumourVerifier:
             f_kw = _extract_keywords(f_text)
             f_nums = _extract_numeric_tokens(f_text)
             shared_kw = claim_kw & f_kw
-            nums_ok = (not claim_nums) or bool(claim_nums & f_nums)
+            nums_ok = _numbers_confirmed(claim_nums, f_nums)
             if is_macro:
                 shared_actions = (claim_kw & MACRO_ACTION_TOKENS) & f_kw
                 if len(shared_kw) >= 3 and (shared_actions or len(shared_kw) >= 4) and nums_ok:
@@ -144,7 +162,7 @@ class RumourVerifier:
             art_kw = _extract_keywords(art_text)
             art_nums = _extract_numeric_tokens(art_text)
             overlap = claim_kw & art_kw
-            nums_consistent = (not claim_nums) or bool(claim_nums & art_nums)
+            nums_consistent = _numbers_confirmed(claim_nums, art_nums)
             if is_macro:
                 action_overlap = (claim_kw & MACRO_ACTION_TOKENS) & art_kw
                 if len(overlap) >= 3 and (action_overlap or len(overlap) >= 4) and nums_consistent:

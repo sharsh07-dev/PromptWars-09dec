@@ -361,15 +361,37 @@ export function MarketShockArenaPanel() {
                   <strong>{t("debate.quantLabel")}</strong> {displayedShock.agent_response.quant_reaction}
                 </p>
               )}
-              {displayedShock.agent_response.forecast_after && (
-                <p className="rounded-lg bg-[#C4EB2B]/30 px-2.5 py-1.5 font-semibold text-[#111111]">
-                  {t("shock.recalcForecast")} {displayedShock.agent_response.forecast_after.direction} (
-                  {displayedShock.agent_response.forecast_after.probability_outperform !== null
-                    ? `${(displayedShock.agent_response.forecast_after.probability_outperform * 100).toFixed(1)}%`
-                    : t("common.abstained")}
-                  )
-                </p>
+              {(displayedShock.agent_response.forecast_before || displayedShock.agent_response.forecast_after) && (
+                <div className="rounded-lg bg-[#C4EB2B]/30 px-2.5 py-1.5 font-semibold text-[#111111] space-y-0.5">
+                  {displayedShock.agent_response.forecast_before && (
+                    <p className="text-[11px] text-[#595959]">
+                      {t("shock.priorForecast")} {displayedShock.agent_response.forecast_before.direction} (
+                      {displayedShock.agent_response.forecast_before.probability_outperform !== null
+                        ? `${(displayedShock.agent_response.forecast_before.probability_outperform * 100).toFixed(1)}%`
+                        : t("common.abstained")}
+                      )
+                    </p>
+                  )}
+                  {displayedShock.agent_response.forecast_after && (
+                    <p>
+                      {t("shock.recalcForecast")} {displayedShock.agent_response.forecast_after.direction} (
+                      {displayedShock.agent_response.forecast_after.probability_outperform !== null
+                        ? `${(displayedShock.agent_response.forecast_after.probability_outperform * 100).toFixed(1)}%`
+                        : t("common.abstained")}
+                      )
+                    </p>
+                  )}
+                </div>
               )}
+              <p className="text-[11px] font-semibold text-[#595959]">
+                {t("shock.sectorExposure", {
+                  sector: displayedShock.portfolio_impact.sector,
+                  pct: displayedShock.portfolio_impact.sector_exposure_pct,
+                })}
+                {displayedShock.portfolio_impact.stress_test_minus_10pct
+                  ? ` · -10% stress DD ${displayedShock.portfolio_impact.stress_test_minus_10pct.stressed_drawdown_pct}%`
+                  : ""}
+              </p>
               <p className="text-[#111111] border-t border-[#E5E5E5] pt-2">
                 <strong>{t("shock.portfolioAction")}</strong> {displayedShock.portfolio_impact.recommended_action}
               </p>

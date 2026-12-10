@@ -34,6 +34,22 @@ export function getProviderChain() {
   return order.filter((p) => available.includes(p));
 }
 
+const COST_PER_1M = {
+  gemini: { in: 0.075, out: 0.3 },
+  groq: { in: 0.15, out: 0.6 },
+  grok: { in: 0.3, out: 0.5 },
+  openai: { in: 0.15, out: 0.6 },
+};
+
+function normalizeUsage(provider, rawUsage) {
+  const promptTokens = Number(rawUsage?.prompt_tokens ?? rawUsage?.promptTokenCount ?? 0);
+  const completionTokens = Number(rawUsage?.completion_tokens ?? rawUsage?.candidatesTokenCount ?? 0);
+  const totalTokens = Number(rawUsage?.total_tokens ?? rawUsage?.totalTokenCount ?? (promptTokens + completionTokens));
+  const rates = COST_PER_1M[provider] || COST_PER_1M.openai;
+  const estCost = Number((((promptTokens * rates.in) + (completionTokens * rates.out)) / 1_000_000).toFixed(6));
+  return { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens, estimated_cost_usd: estCost };
+}
+
 function extractJsonBlock(raw) {
   const txt = String(raw || "").trim();
   const m = txt.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -61,10 +77,10 @@ async function callGemini(systemPrompt, userPayload) {
   const data = await res.json();
   const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!txt) throw new Error("Gemini returned empty candidates");
-  return txt;
+  return { txt, usage: normalizeUsage("gemini", data?.usageMetadata) };
 }
 
-async function callOpenAICompat(url, key, model, systemPrompt, userPayload) {
+async function callOpenAICompat(url, key, model, provider, systemPrompt, userPayload) {
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -88,7 +104,7 @@ async function callOpenAICompat(url, key, model, systemPrompt, userPayload) {
   const data = await res.json();
   const txt = data?.choices?.[0]?.message?.content;
   if (!txt) throw new Error("Empty assistant message content");
-  return txt;
+  return { txt, usage: normalizeUsage(provider, data?.usage) };
 }
 
 export async function generateStructuredJson({ systemPrompt, userPayload }) {
@@ -103,46 +119,49 @@ export async function generateStructuredJson({ systemPrompt, userPayload }) {
   for (const provider of chain) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        let raw;
+        let callOut;
         let modelName;
         if (provider === "gemini") {
-          raw = await callGemini(hardenedSystem, userPayload);
+          callOut = await callGemini(hardenedSystem, userPayload);
           modelName = `gemini:${GEMINI_MODEL}`;
         } else if (provider === "groq") {
-          raw = await callOpenAICompat(
+          callOut = await callOpenAICompat(
             "https://api.groq.com/openai/v1/chat/completions",
             getEffectiveGroqKey(),
             GROQ_MODEL,
+            "groq",
             hardenedSystem,
             userPayload
           );
           modelName = `groq:${GROQ_MODEL}`;
         } else if (provider === "grok") {
-          raw = await callOpenAICompat(
+          callOut = await callOpenAICompat(
             "https://api.x.ai/v1/chat/completions",
             getEffectiveXaiKey(),
             GROK_MODEL,
+            "grok",
             hardenedSystem,
             userPayload
           );
           modelName = `grok:${GROK_MODEL}`;
         } else {
-          raw = await callOpenAICompat(
+          callOut = await callOpenAICompat(
             "https://api.openai.com/v1/chat/completions",
             process.env.OPENAI_API_KEY,
             OPENAI_MODEL,
+            "openai",
             hardenedSystem,
             userPayload
           );
           modelName = `openai:${OPENAI_MODEL}`;
         }
-        const parsed = JSON.parse(extractJsonBlock(raw));
-        return { data: parsed, provider, model_info: modelName, fallback_errors: errors };
+        const parsed = JSON.parse(extractJsonBlock(callOut.txt));
+        return { data: parsed, provider, model_info: modelName, usage: callOut.usage, fallback_errors: errors };
       } catch (err) {
         errors.push(`${provider}#${attempt + 1}: ${err?.message || err}`);
         if (err?.noRetry || err?.name === "TimeoutError" || err?.name === "AbortError") break;
       }
     }
   }
-  return { data: null, provider: null, model_info: null, fallback_errors: errors };
+  return { data: null, provider: null, model_info: null, usage: normalizeUsage("openai", null), fallback_errors: errors };
 }

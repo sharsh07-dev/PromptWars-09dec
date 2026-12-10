@@ -121,6 +121,12 @@ function makeFakeFetch({ quotePrice = 1500, days = 260 } = {}) {
         { status: 200 }
       );
     }
+    if (u.includes("rbi.org.in/press-mpc")) {
+      return new Response(
+        "Reserve Bank of India Monetary Policy Committee (MPC) hiked the policy repo rate by 25 bps to 6.75 percent in its liquidity stance review.",
+        { status: 200 }
+      );
+    }
     if (u.includes("Online_announcements.xml") || u.includes("pressreleases_rss.xml")) {
       return new Response(
         `<rss><channel><item><title>TCS Board Update</title><link>https://www.nseindia.com/tcs</link><description>TCS announces interim dividend</description></item></channel></rss>`,
@@ -133,6 +139,7 @@ function makeFakeFetch({ quotePrice = 1500, days = 260 } = {}) {
     if (u.includes("generativelanguage.googleapis.com")) {
       return new Response(
         JSON.stringify({
+          usageMetadata: { promptTokenCount: 250, candidatesTokenCount: 110, totalTokenCount: 360 },
           candidates: [{
             content: {
               parts: [{
@@ -140,9 +147,14 @@ function makeFakeFetch({ quotePrice = 1500, days = 260 } = {}) {
                   summary: "AI agent analysis grounded in EV_001",
                   final_thesis: "Balanced AI Judge thesis grounded in EV_001",
                   direction: "BULLISH",
+                  bull_reaction: "Bull reassesses margin upside under verified RBI event.",
+                  bear_reaction: "Bear notes tighter liquidity pressure on multiples.",
+                  quant_reaction: "Quant recalibrated 4W probability post RBI MPC decision.",
+                  judge_decision: "Thesis updated on verified 25 bps RBI MPC decision.",
                   arguments: [
                     { claim: "Grounded price claim", claim_type: "factual", evidence_ids: ["EV_001"], reasoning: "Verified", confidence: 0.8 },
                     { claim: "Fabricated ungrounded claim", claim_type: "factual", evidence_ids: ["EV_999"], reasoning: "Hallucinated", confidence: 0.9 },
+                    { claim: "TCS revenue jumped +999% yesterday.", claim_type: "factual", evidence_ids: ["EV_001"], reasoning: "Hallucinated figure citing EV_001", confidence: 0.9 },
                   ],
                   evidence_ids: ["EV_001"],
                 }),
@@ -387,46 +399,51 @@ test("durable PostgreSQL persistence survives cold-start pool restarts, concurre
       method: "POST",
       url: "/api/v1/portfolio/allocations",
       headers: { "idempotency-key": `tx-buy-${uid}` },
-      body: { symbol: "TCS", side: "BUY", allocation_pct: 12, run_id: runId },
+      body: { symbol: "TCS", side: "BUY", allocation_pct: 6, run_id: runId },
     });
     await handler(buyOk.req, buyOk.res);
     const buyJson = buyOk.read().json;
     assert.equal(buyJson.validation.approved, true);
-    assert.equal(buyJson.validation.quantity, 12);
+    assert.equal(buyJson.validation.quantity, 6);
 
     // Replay same idempotency key -> duplicate: true, cash unchanged!
     const buyDup = mockReqRes({
       method: "POST",
       url: "/api/v1/portfolio/allocations",
       headers: { "idempotency-key": `tx-buy-${uid}` },
-      body: { symbol: "TCS", side: "BUY", allocation_pct: 12, run_id: runId },
+      body: { symbol: "TCS", side: "BUY", allocation_pct: 6, run_id: runId },
     });
     await handler(buyDup.req, buyDup.res);
     assert.equal(buyDup.read().json.duplicate, true);
-    assert.equal(buyDup.read().json.portfolio.cash_balance, 88000);
+    assert.equal(buyDup.read().json.portfolio.cash_balance, 94000);
 
-    // Concurrent BUY allocations trying to exceed 20% single-stock cap simultaneously under FOR UPDATE lock!
+    // Concurrent BUY allocations trying to exceed 10% single-stock cap simultaneously under FOR UPDATE lock!
     const [raceA, raceB] = await Promise.all([
       (async () => {
-        const rr = mockReqRes({ method: "POST", url: "/api/v1/portfolio/allocations", body: { symbol: "TCS", side: "BUY", allocation_pct: 7 } });
+        const rr = mockReqRes({ method: "POST", url: "/api/v1/portfolio/allocations", body: { symbol: "TCS", side: "BUY", allocation_pct: 3 } });
         await handler(rr.req, rr.res);
         return rr.read().json;
       })(),
       (async () => {
-        const rr = mockReqRes({ method: "POST", url: "/api/v1/portfolio/allocations", body: { symbol: "TCS", side: "BUY", allocation_pct: 7 } });
+        const rr = mockReqRes({ method: "POST", url: "/api/v1/portfolio/allocations", body: { symbol: "TCS", side: "BUY", allocation_pct: 3 } });
         await handler(rr.req, rr.res);
         return rr.read().json;
       })(),
     ]);
     const approvals = [raceA, raceB].filter((x) => x.validation.approved).length;
-    assert.equal(approvals, 1, "PostgreSQL FOR UPDATE lock must approve only one of two racing 7% buys on 12% position");
+    assert.equal(approvals, 1, "PostgreSQL FOR UPDATE lock must approve only one of two racing 3% buys on 6% position");
 
     // Stress test & portfolio read across restart
     await closeDbPool();
     const portGet = mockReqRes({ method: "GET", url: "/api/v1/portfolio" });
     await handler(portGet.req, portGet.res);
     assert.equal(portGet.read().json.positions[0].symbol, "TCS");
-    assert.equal(portGet.read().json.positions[0].quantity, 19);
+    assert.equal(portGet.read().json.positions[0].quantity, 9);
+
+    // Add a 6% INFY position so total invested >= 15% and -80% crash triggers the 10% drawdown guard cleanly
+    const buyInfy = mockReqRes({ method: "POST", url: "/api/v1/portfolio/allocations", body: { symbol: "INFY", side: "BUY", allocation_pct: 6 } });
+    await handler(buyInfy.req, buyInfy.res);
+    assert.equal(buyInfy.read().json.validation.approved, true);
 
     const stressCall = mockReqRes({ method: "POST", url: "/api/v1/portfolio/stress-test", body: { market_drop_pct: 80 } });
     await handler(stressCall.req, stressCall.res);
@@ -451,7 +468,29 @@ test("durable PostgreSQL persistence survives cold-start pool restarts, concurre
     await handler(sellBad.req, sellBad.res);
     assert.equal(sellBad.read().json.validation.approved, false);
 
-    const sellAll = mockReqRes({ method: "POST", url: "/api/v1/portfolio/allocations", body: { symbol: "TCS", side: "SELL", quantity: 19 } });
+    const realShock = mockReqRes({
+      method: "POST",
+      url: "/api/v1/shocks/run",
+      body: {
+        symbol: "TCS",
+        shock_type: "real_shock",
+        title: "RBI MPC 25 bps Repo Rate Hike",
+        input_text: "RBI MPC hiked policy repo rate by 25 bps to 6.75 percent in liquidity review.",
+        source_url: "https://www.rbi.org.in/press-mpc",
+      },
+    });
+    await handler(realShock.req, realShock.res);
+    const realJson = realShock.read().json;
+    assert.equal(realJson.classification, "Verified");
+    assert.equal(realJson.agent_response.thesis_updated, true);
+    assert.ok(realJson.agent_response.forecast_after);
+    assert.ok(realJson.audit_report.llm_usage.total_tokens >= 360);
+
+    const sellInfy = mockReqRes({ method: "POST", url: "/api/v1/portfolio/allocations", body: { symbol: "INFY", side: "SELL", quantity: 6 } });
+    await handler(sellInfy.req, sellInfy.res);
+    assert.equal(sellInfy.read().json.validation.approved, true);
+
+    const sellAll = mockReqRes({ method: "POST", url: "/api/v1/portfolio/allocations", body: { symbol: "TCS", side: "SELL", quantity: 9 } });
     await handler(sellAll.req, sellAll.res);
     assert.equal(sellAll.read().json.validation.approved, true);
     assert.equal(sellAll.read().json.portfolio.positions.length, 0);

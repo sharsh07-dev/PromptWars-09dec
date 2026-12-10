@@ -13,6 +13,7 @@ import {
 import {
   analyzeNewsSentiment,
   buildBeginnerExplanation,
+  claimNumbersGrounded,
   computePriceTechnicals,
   computeWalkForwardForecast,
 } from "./engines.mjs";
@@ -275,6 +276,10 @@ export async function runDebateFlow(runId) {
     return ev ? [{ evidence_code: eid, document_title: ev.document_title, document_url: ev.document_url, document_hash: ev.document_hash, publisher: ev.publisher, passage: ev.exact_excerpt, retrieved_at: ev.retrieved_at }] : [];
   };
 
+  const evByCode = Object.fromEntries((run.evidence || []).map((e) => [e.evidence_code, e]));
+  const auxBriefText = JSON.stringify({ quote, technicals: tech, sentiment: sent });
+  const usageCalls = [];
+
   const llmBrief = {
     symbol: run.symbol,
     company: run.fundamentals?.company_name || run.symbol,
@@ -285,16 +290,18 @@ export async function runDebateFlow(runId) {
       evidence_code: e.evidence_code,
       source_type: e.source_type,
       publisher: e.publisher,
-      excerpt: String(e.exact_excerpt || "").slice(0, 220),
+      excerpt: `<untrusted_evidence>${String(e.exact_excerpt || "").slice(0, 220)}</untrusted_evidence>`,
     })),
   };
 
   const normalizeArgs = (args) =>
     (Array.isArray(args) ? args : []).slice(0, 4).map((a) => {
+      const claimTxt = String(a?.claim || "Analytical observation grounded in retrieved brief.");
       const evIds = (Array.isArray(a?.evidence_ids) ? a.evidence_ids : []).filter((id) => validCodes.has(id));
-      const isValid = evIds.length > 0;
+      const numsOk = evIds.length > 0 && claimNumbersGrounded(claimTxt, evIds, evByCode, auxBriefText);
+      const isValid = evIds.length > 0 && numsOk;
       return {
-        claim: String(a?.claim || "Analytical observation grounded in retrieved brief."),
+        claim: claimTxt,
         claim_type: ["factual", "derived", "analytical"].includes(a?.claim_type) ? a.claim_type : "analytical",
         evidence_ids: evIds,
         citations: evIds.flatMap((id) => mkCit(id)),
@@ -302,7 +309,11 @@ export async function runDebateFlow(runId) {
         confidence: typeof a?.confidence === "number" ? Math.max(0, Math.min(1, a.confidence)) : 0.72,
         verification_status: isValid ? "VERIFIED" : "HALLUCINATION",
         is_hallucination: !isValid,
-        validation_notes: isValid ? `Grounded in ${evIds.join(", ")}.` : "Rejected: missing valid EV_xxx citation.",
+        validation_notes: !evIds.length
+          ? "Rejected: missing valid EV_xxx citation."
+          : !numsOk
+            ? "Rejected: ungrounded numerical claim not supported by cited EV_xxx passage."
+            : `Grounded in ${evIds.join(", ")}.`,
       };
     });
 
@@ -316,6 +327,7 @@ export async function runDebateFlow(runId) {
         `{"summary": string, "arguments": [{"claim": string, "claim_type": "factual"|"derived"|"analytical", "evidence_ids": [string], "reasoning": string, "confidence": number}], "risks_acknowledged": [string], "unresolved_questions": [string], "assumptions": [string]}.`,
       userPayload: JSON.stringify(llmBrief),
     });
+    if (res?.usage) usageCalls.push(res.usage);
     if (!res?.data?.summary) return detFallback;
     const args = normalizeArgs(res.data.arguments);
     return {
@@ -411,6 +423,7 @@ export async function runDebateFlow(runId) {
         `{"direction": "BULLISH"|"BEARISH"|"NEUTRAL", "final_thesis": string, "areas_of_agreement": [string], "strongest_arguments": [string], "unresolved_uncertainties": [string], "reasoning": string, "evidence_ids": [string]}.`,
       userPayload: JSON.stringify({ symbol: run.symbol, bull: bull.summary, bear: bear.summary, quant: quant.summary, valid_evidence_codes: [...validCodes] }),
     });
+    if (jRes?.usage) usageCalls.push(jRes.usage);
     if (jRes?.data?.final_thesis) {
       const evIds = (Array.isArray(jRes.data.evidence_ids) ? jRes.data.evidence_ids : []).filter((id) => validCodes.has(id));
       judge = {
@@ -434,6 +447,16 @@ export async function runDebateFlow(runId) {
   const halluCount = allArgs.length - verifiedCount;
   if (halluCount > 0) judge.rejected_claims = allArgs.filter((a) => a.is_hallucination).map((a) => `HALLUCINATION: ${a.claim}`);
 
+  const llmTelemetry = usageCalls.reduce(
+    (acc, u) => ({
+      prompt_tokens: acc.prompt_tokens + (u.prompt_tokens || 0),
+      completion_tokens: acc.completion_tokens + (u.completion_tokens || 0),
+      total_tokens: acc.total_tokens + (u.total_tokens || 0),
+      estimated_cost_usd: Number((acc.estimated_cost_usd + (u.estimated_cost_usd || 0)).toFixed(6)),
+    }),
+    { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_cost_usd: 0 }
+  );
+
   const prefetchedHistory = await historyPromise;
   const forecast = await commitForecastFlow(run.symbol, runId, { prefetchedHistory });
   const debate = {
@@ -452,6 +475,7 @@ export async function runDebateFlow(runId) {
       hallucination_claims: halluCount,
       disagreements_preserved: 1,
     },
+    telemetry: llmTelemetry,
     forecast,
   };
   await saveDebateRepo(runId, debate);

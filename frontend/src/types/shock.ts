@@ -38,13 +38,14 @@ export interface MarketShockRecord {
     bear_reaction: string;
     quant_reaction: string;
     judge_decision: string;
-    forecast_before?: { direction: string; probability_outperform: number | null } | null;
-    forecast_after?: { direction: string; probability_outperform: number | null } | null;
+    forecast_before?: { direction: string; probability_outperform: number | null; headline?: string } | null;
+    forecast_after?: { direction: string; probability_outperform: number | null; headline?: string } | null;
   };
   portfolio_impact: {
     risk_limits_modified: boolean;
     sector: string;
     sector_exposure_pct: number;
+    stress_test_minus_10pct?: { stressed_drawdown_pct: number } | null;
     recommended_action: string;
   };
   audit_report: {

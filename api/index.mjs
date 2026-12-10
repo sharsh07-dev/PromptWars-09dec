@@ -113,14 +113,18 @@ const EXACT_ROUTES = {
   },
   "/api/v1/shocks/upload-pdf": {
     POST: async ({ req, res }) => {
+      const { portfolioId } = resolvePortfolioContext(req, res);
       const buf = await readRawBuffer(req, 8 * 1024 * 1024);
       const rawLatin = buf.toString("latin1");
       if (!rawLatin.includes("%PDF-")) throw new HttpPayloadError(415, "Uploaded payload is not a valid PDF document.");
-      return sendJson(res, 200, await uploadShockPdfFlow(buf));
+      return sendJson(res, 200, await uploadShockPdfFlow(buf, { portfolioId }));
     },
   },
   "/api/v1/shocks/run": {
-    POST: async ({ req, res }) => sendJson(res, 200, await runShockFlow(await readJsonBody(req))),
+    POST: async ({ req, res }) => {
+      const { portfolioId } = resolvePortfolioContext(req, res);
+      return sendJson(res, 200, await runShockFlow({ ...(await readJsonBody(req)), portfolio_id: portfolioId }));
+    },
   },
   "/api/v1/shocks": {
     GET: async ({ res }) => sendJson(res, 200, await listMarketShocksRepo(30)),

@@ -226,9 +226,10 @@ export async function resetPortfolioRepo(benchmarkLevel = null, portfolioId = DE
        SET cash_balance = initial_capital,
            peak_equity = initial_capital,
            benchmark_start_level = $2,
+           risk_rules_json = $3::jsonb,
            updated_at = NOW()
        WHERE id = $1`,
-      [p.id, benchmarkLevel]
+      [p.id, benchmarkLevel, JSON.stringify(DEFAULT_RISK_RULES)]
     );
     await client.query(
       `INSERT INTO audit_logs (id, event_type, severity, actor, symbol, message, details)

@@ -7,11 +7,11 @@ const { Pool } = pg;
 
 export const DEFAULT_PORTFOLIO_ID = "00000000-0000-4000-8000-000000000001";
 export const DEFAULT_RISK_RULES = {
-  max_single_stock_pct: 20,
-  max_sector_pct: 35,
+  max_single_stock_pct: 10,
+  max_sector_pct: 25,
   max_exposure_pct: 90,
   min_cash_reserve_pct: 10,
-  drawdown_review_threshold_pct: 15,
+  drawdown_review_threshold_pct: 10,
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

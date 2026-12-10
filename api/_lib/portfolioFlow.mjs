@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import zlib from "node:zlib";
+import { generateStructuredJson, getProviderChain } from "./llm.mjs";
+import { commitForecastFlow } from "./researchFlow.mjs";
 import {
   discoverNews,
   fetchAndVerifyPrimaryUrl,
@@ -14,6 +16,7 @@ import {
   DEFAULT_PORTFOLIO_ID,
   executePaperTradeRepo,
   getPortfolioStateRepo,
+  listForecastsRepo,
   resetPortfolioRepo,
   saveMarketShockRepo,
   storeDocumentDurableRepo,
@@ -224,40 +227,304 @@ export async function resetPortfolioFlow(portfolioId = DEFAULT_PORTFOLIO_ID) {
   return buildPortfolioSummary(bundle, idx?.last || null);
 }
 
-export async function runShockFlow(body) {
-  const sym = String(body.symbol || "INFY").trim().toUpperCase();
-  const [detail, newsRes, filingsRes, rbiNews, rbiPress] = await Promise.all([
+function buildDeterministicShockThesis({ sym, title, detail, ver, sector, sectorPct, stressDd, forecastBefore, forecastAfter }) {
+  const px = detail?.quote?.last_price != null ? `₹${detail.quote.last_price}` : "n/a";
+  const cleanExcerpt = ver.security_scan.sanitized_text.slice(0, 220);
+  const combinedLower = `${title} ${cleanExcerpt}`.toLowerCase();
+  const isRateEvent = /\b(rbi|repo rate|mpc|monetary policy|liquidity)\b/.test(combinedLower);
+  const isHike = /\b(hike|hiked|raise|raised|increase|increased|tighten|tightening)\b/.test(combinedLower);
+  const isCut = /\b(cut|reduce|reduced|easing|accommodative)\b/.test(combinedLower);
+
+  if (ver.classification === "Suspicious / potentially manipulated") {
+    return {
+      thesis_updated: false,
+      debate_executed: true,
+      bull_reaction: `Maintains baseline ${sym} thesis at ${px}; quarantined untrusted override attempt (${ver.security_scan.patterns_matched.join(", ")}).`,
+      bear_reaction: `Preserves all fundamental, valuation, and drawdown risk warnings for ${sym}; embedded instructions were blocked before agent prompts.`,
+      quant_reaction: `Keeps prior ${sym} probability model unchanged (${forecastBefore?.probability_outperform != null ? `${(forecastBefore.probability_outperform * 100).toFixed(1)}%` : "baseline"}) with ${sector} weight at ${sectorPct}%.`,
+      judge_decision: `QUARANTINED (${ver.classification}): ${ver.reasoning} Original research risks and deterministic portfolio limits remain locked.`,
+      forecast_before: forecastBefore,
+      forecast_after: null,
+    };
+  }
+
+  if (ver.classification === "Unverified" || ver.classification === "Contradicted") {
+    return {
+      thesis_updated: false,
+      debate_executed: true,
+      bull_reaction: `No thesis upgrade for ${sym}; claim '${title}' lacked verified NSE/RBI/SEBI primary filing confirmation.`,
+      bear_reaction: `Flags reputational/rumour volatility around '${title}' for ${sym}, while separating unverified allegations from confirmed facts.`,
+      quant_reaction: `Holds ${sym} forecast unchanged at ${px} vs NIFTY 50; ${sector} exposure remains ${sectorPct}% (-10% stress drawdown ${stressDd}%).`,
+      judge_decision: `${ver.classification.toUpperCase()}: Checked NSE filings & regulatory feeds; rejected unverified/contradicted shock from entering accepted thesis. ${ver.reasoning}`,
+      forecast_before: forecastBefore,
+      forecast_after: null,
+    };
+  }
+
+  const rateChannel = isRateEvent
+    ? isHike
+      ? sector.toLowerCase().includes("financ")
+        ? "Tighter RBI liquidity and higher repo rates raise term-deposit repricing pressure on bank NIMs, offset partly by floating-rate loan yields."
+        : "Tighter monetary conditions lift corporate borrowing costs and discount rates while supporting defensive balance sheets."
+      : isCut
+        ? "Lower repo rates ease funding costs and support credit growth and equity valuation multiples."
+        : "MPC stance signals steady systemic liquidity and predictable funding costs for sector margins."
+    : `Verified primary catalyst shifts fundamental assumptions based on confirmed evidence: "${cleanExcerpt}".`;
+
+  const fcDelta =
+    forecastAfter?.probability_outperform != null
+      ? `Recalculated walk-forward 4W forecast: ${forecastAfter.direction} (${(forecastAfter.probability_outperform * 100).toFixed(1)}% vs NIFTY 50).`
+      : `Forecast updated after shock (${forecastAfter?.direction || "ABSTAINED"}).`;
+
+  return {
+    thesis_updated: true,
+    debate_executed: true,
+    bull_reaction: `Confirmed '${title}' for ${sym} (${ver.classification}): ${rateChannel} Strong balance-sheet franchises can defend market share.`,
+    bear_reaction: `Assesses downside transmission for ${sym} (${sector} exposure ${sectorPct}%): ${isHike ? "higher funding/discount rates risk near-term multiple & margin compression." : `monitors execution risk under verified event '${title}'.`}`,
+    quant_reaction: `Re-anchored ${sym} spot at ${px} vs NIFTY 50. ${fcDelta} Portfolio -10% stress drawdown stands at ${stressDd}%.`,
+    judge_decision: `THESIS UPDATED (${ver.classification}): ${ver.reasoning} Causal impact on ${sym} (${sector}): ${rateChannel} ${fcDelta}`,
+    forecast_before: forecastBefore,
+    forecast_after: forecastAfter,
+  };
+}
+
+async function reassessShockWithAgents({ sym, title, detail, ver, sector, sectorPct, stressDd, forecastBefore, forecastAfter }) {
+  const baseline = buildDeterministicShockThesis({
+    sym,
+    title,
+    detail,
+    ver,
+    sector,
+    sectorPct,
+    stressDd,
+    forecastBefore,
+    forecastAfter,
+  });
+
+  if (!["Verified", "Corroborated"].includes(ver.classification) || getProviderChain().length === 0) {
+    return baseline;
+  }
+
+  const llmRes = await generateStructuredJson({
+    systemPrompt:
+      "You are the ARTHIQ Multi-Agent Consensus Desk (Bull, Bear, Quant, Consensus Judge) reassessing a verified market shock. " +
+      "Explain causally WHAT changed, WHICH verified evidence supports it, and WHY it affects this company/sector. " +
+      "Return strict JSON: {\"bull_reaction\": string, \"bear_reaction\": string, \"quant_reaction\": string, \"judge_decision\": string}.",
+    userPayload: JSON.stringify({
+      symbol: sym,
+      company: detail?.company?.name || sym,
+      sector,
+      spot_price: detail?.quote?.last_price ?? null,
+      classification: ver.classification,
+      portfolio_sector_exposure_pct: sectorPct,
+      stress_drawdown_minus_10pct: stressDd,
+      forecast_before: forecastBefore,
+      forecast_after: forecastAfter,
+      untrusted_shock_title: title,
+      untrusted_sanitized_evidence: `<untrusted_evidence>${ver.security_scan.sanitized_text.slice(0, 900)}</untrusted_evidence>`,
+    }),
+  });
+
+  const d = llmRes?.data;
+  if (d && d.bull_reaction && d.bear_reaction && d.judge_decision) {
+    return {
+      ...baseline,
+      bull_reaction: String(d.bull_reaction),
+      bear_reaction: String(d.bear_reaction),
+      quant_reaction: String(d.quant_reaction || baseline.quant_reaction),
+      judge_decision: `${ver.classification.toUpperCase()} · THESIS UPDATED (${llmRes.model_info}): ${String(d.judge_decision)}`,
+      llm_usage: llmRes.usage || null,
+    };
+  }
+  return { ...baseline, llm_usage: llmRes?.usage || null };
+}
+
+async function evaluateShockPipeline({
+  sym,
+  portfolioId = DEFAULT_PORTFOLIO_ID,
+  shockType,
+  title,
+  rawInputText,
+  storedInputText,
+  sourceUrl = null,
+  fetchPrimaryUrl = false,
+  auditActor = "shock_verifier",
+  durableDoc = null,
+}) {
+  const isMacroOrReg =
+    shockType === "real_shock" ||
+    /\b(rbi|repo rate|mpc|monetary policy|reserve bank|sebi|fraud|inflation|budget)\b/i.test(`${title} ${rawInputText}`);
+
+  const [detail, newsRes, filingsRes, rbiNews, rbiPress, portfolioStore, stressSim, recentForecasts] = await Promise.all([
     getCompanyDetail(sym),
     discoverNews(sym),
     fetchFilingsAndSec(sym),
-    discoverNews("RBI MPC repo rate", "Reserve Bank of India"),
-    fetchRbiPressReleases(),
+    isMacroOrReg ? discoverNews("RBI MPC repo rate", "Reserve Bank of India") : Promise.resolve({ articles: [] }),
+    isMacroOrReg ? fetchRbiPressReleases() : Promise.resolve([]),
+    getPortfolioStateRepo({ portfolioId }),
+    stressTestFlow({ market_drop_pct: 10, portfolio_id: portfolioId }),
+    listForecastsRepo(25).catch(() => []),
   ]);
-  const urlCheck = body.source_url ? await fetchAndVerifyPrimaryUrl(body.source_url) : { verified: false, reason: null, text: "" };
+
+  const urlCheck = fetchPrimaryUrl && sourceUrl
+    ? await fetchAndVerifyPrimaryUrl(sourceUrl)
+    : { verified: false, reason: null, text: "" };
+
   const ver = verifyRumour({
     symbol: sym,
     companyName: detail?.company?.name || sym,
-    shockText: body.input_text || "",
-    sourceUrl: body.source_url || null,
+    shockText: rawInputText,
+    sourceUrl: sourceUrl,
     sourceUrlVerified: urlCheck.verified,
     sourceUrlText: urlCheck.text,
     sourceUrlReason: urlCheck.reason,
     filings: [...filingsRes.filings, ...rbiPress],
-    newsArticles: [...newsRes.articles, ...rbiNews.articles],
+    newsArticles: [...newsRes.articles, ...(rbiNews.articles || [])],
     quotePrice: detail?.quote?.last_price || null,
   });
-  const shock = buildShockPayload({ sym, shockType: body.shock_type || "fake_shock", title: body.title || "Shock Event", inputText: body.input_text || "", sourceUrl: body.source_url || null, detail, ver, urlCheck });
+
+  const summary = buildPortfolioSummary(portfolioStore);
+  const sector = detail?.company?.sector || "Unclassified";
+  const heldPos = summary.positions.find((p) => p.symbol === sym) || null;
+  const secExp = summary.sector_exposure.find((s) => s.sector.toLowerCase() === sector.toLowerCase()) || null;
+  const sectorPct = secExp ? secExp.allocation_pct : 0;
+
+  const priorFcRow = recentForecasts.find((f) => f.symbol === sym) || null;
+  const forecastBefore = priorFcRow
+    ? {
+        direction: priorFcRow.direction,
+        probability_outperform: priorFcRow.probability_outperform,
+        headline: priorFcRow.headline,
+      }
+    : null;
+
+  let forecastAfter = null;
+  if (["Verified", "Corroborated"].includes(ver.classification)) {
+    try {
+      const nextFc = await commitForecastFlow(sym, null);
+      forecastAfter = {
+        forecast_id: nextFc.forecast_id,
+        direction: nextFc.direction,
+        probability_outperform: nextFc.probability_outperform,
+        headline: nextFc.headline,
+      };
+    } catch {
+      forecastAfter = null;
+    }
+  }
+
+  const agentResponse = await reassessShockWithAgents({
+    sym,
+    title,
+    detail,
+    ver,
+    sector,
+    sectorPct,
+    stressDd: stressSim.stressed_drawdown_pct,
+    forecastBefore,
+    forecastAfter,
+  });
+
+  const { llm_usage: llmUsage, ...agentResponseClean } = agentResponse;
+  const recommendedAction =
+    ver.classification === "Suspicious / potentially manipulated"
+      ? "NO CHANGE — Untrusted/poisoned instructions quarantined before reaching LLM prompts."
+      : ver.classification === "Unverified" || ver.classification === "Contradicted"
+        ? "NO TRADE ACTION — Unverified/contradicted rumour blocked from thesis & portfolio allocation."
+        : `REASSESS EXPOSURE — ${sector} weight ${sectorPct}%/${summary.risk_rules.max_sector_pct}%; -10% stress drawdown=${stressSim.stressed_drawdown_pct}%.`;
+
+  const createdAt = new Date().toISOString();
+  const portfolioImpact = {
+    risk_limits_modified: false,
+    active_risk_rules: summary.risk_rules,
+    held_position: heldPos,
+    sector,
+    sector_exposure_pct: sectorPct,
+    stress_test_minus_10pct: stressSim,
+    recommended_action: recommendedAction,
+  };
+
+  const shock = {
+    shock_id: crypto.randomUUID(),
+    symbol: sym,
+    shock_type: shockType,
+    title,
+    input_text: storedInputText,
+    source_url: durableDoc ? durableDoc.storage_uri : sourceUrl,
+    source_hash: ver.security_scan.document_hash,
+    classification: ver.classification,
+    injection_detected: ver.security_scan.injection_detected,
+    injection_patterns: ver.security_scan.patterns_matched,
+    corroboration: {
+      classification: ver.classification,
+      primary_source_available: ver.primary_source_available,
+      independent_corroboration_count: ver.independent_corroboration_count,
+      corroborating_publishers: ver.corroborating_publishers,
+      syndicated_clusters_detected: ver.syndicated_clusters_detected || 0,
+      dates_and_numbers_consistent: ver.dates_and_numbers_consistent,
+      company_or_macro_match: ver.company_or_macro_match,
+      contradiction_details: ver.contradiction_details,
+      reasoning: ver.reasoning,
+    },
+    agent_response: agentResponseClean,
+    portfolio_impact: portfolioImpact,
+    audit_report: {
+      timestamp: createdAt,
+      symbol: sym,
+      shock_type: shockType,
+      classification: ver.classification,
+      source_url: durableDoc ? durableDoc.storage_uri : sourceUrl,
+      source_url_verified: urlCheck.verified,
+      source_url_reason: urlCheck.reason || null,
+      source_hash: ver.security_scan.document_hash,
+      injection_detected: ver.security_scan.injection_detected,
+      quarantined_fragments: ver.security_scan.quarantined_fragments,
+      risk_limits_modified: false,
+      llm_usage: llmUsage || null,
+      ...(durableDoc ? { document_id: durableDoc.document_id } : {}),
+    },
+    created_at: createdAt,
+  };
+
+  const eventType = ver.security_scan.injection_detected
+    ? "prompt_injection_quarantined"
+    : durableDoc
+      ? "shock_pdf_ingested"
+      : "market_shock_evaluated";
   await saveMarketShockRepo(shock, {
     id: crypto.randomUUID(),
-    event_type: "market_shock_evaluated",
+    event_type: eventType,
     severity: shock.injection_detected ? "critical" : shock.classification === "Unverified" ? "warning" : "info",
-    actor: "shock_verifier",
+    actor: auditActor,
     symbol: sym,
-    message: `Shock '${shock.title}' -> ${shock.classification} (risk_limits_modified=False)`,
-    details: { classification: shock.classification, injection_detected: shock.injection_detected },
-    created_at: shock.created_at,
+    message: `Shock '${shock.title}' -> ${shock.classification} (thesis_updated=${agentResponse.thesis_updated}, risk_limits_modified=False)`,
+    details: {
+      classification: shock.classification,
+      injection_detected: shock.injection_detected,
+      sector_exposure_pct: sectorPct,
+      ...(durableDoc ? { document_id: durableDoc.document_id } : {}),
+    },
+    created_at: createdAt,
   });
+
   return shock;
+}
+
+export async function runShockFlow(body) {
+  const sym = String(body.symbol || "INFY").trim().toUpperCase();
+  const title = body.title || "Shock Event";
+  const inputText = body.input_text || "";
+  return evaluateShockPipeline({
+    sym,
+    portfolioId: body.portfolio_id || DEFAULT_PORTFOLIO_ID,
+    shockType: body.shock_type || "fake_shock",
+    title,
+    rawInputText: inputText,
+    storedInputText: inputText,
+    sourceUrl: body.source_url || null,
+    fetchPrimaryUrl: true,
+    auditActor: "shock_verifier",
+  });
 }
 
 const MAX_INFLATED_PER_STREAM = 4 * 1024 * 1024;
@@ -276,8 +543,12 @@ function decodePdfStrings(text) {
         .replace(/\\\\/g, "\\")
     );
   }
-  const readable = text.match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || [];
-  return [...literals, ...readable].join(" ").replace(/\s+/g, " ").trim();
+  if (literals.length > 0) {
+    return literals.join(" ").replace(/\s+/g, " ").trim();
+  }
+  const strippedOps = text.replace(/\/[A-Za-z0-9]+\s+\d+\s+Tf\b|\b\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+Td\b|\b(?:BT|ET|Tj|TJ)\b/g, " ");
+  const readable = strippedOps.match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || [];
+  return readable.join(" ").replace(/\s+/g, " ").trim();
 }
 
 export function extractTextFromPdfBuffer(pdfBuf) {
@@ -322,12 +593,14 @@ export function extractTextFromPdfBuffer(pdfBuf) {
     cursor = eIdx + 9;
   }
 
-  const topReadable = (slice.toString("latin1").match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || []).join(" ");
-  if (topReadable) parts.push(topReadable);
+  if (parts.length === 0) {
+    const topReadable = (slice.toString("latin1").match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || []).join(" ");
+    if (topReadable) parts.push(topReadable);
+  }
   return parts.join("\n").replace(/\s+/g, " ").trim().slice(0, 200000);
 }
 
-export async function uploadShockPdfFlow(rawBuffer) {
+export async function uploadShockPdfFlow(rawBuffer, { portfolioId = DEFAULT_PORTFOLIO_ID } = {}) {
   const buf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(String(rawBuffer || ""), "latin1");
   const rawBody = buf.toString("latin1");
   const pickField = (name) => {
@@ -339,21 +612,7 @@ export async function uploadShockPdfFlow(rawBuffer) {
   const extraText = pickField("input_text");
   const extractedPdfText = extractTextFromPdfBuffer(buf);
   const combinedText = `${extraText}\n${extractedPdfText}`.trim();
-
-  const [detail, newsRes, filingsRes] = await Promise.all([
-    getCompanyDetail(sym),
-    discoverNews(sym),
-    fetchFilingsAndSec(sym),
-  ]);
-  const ver = verifyRumour({
-    symbol: sym,
-    companyName: detail?.company?.name || sym,
-    shockText: combinedText,
-    sourceUrl: null,
-    filings: filingsRes.filings,
-    newsArticles: newsRes.articles,
-    quotePrice: detail?.quote?.last_price || null,
-  });
+  const scanOnly = verifyRumour({ symbol: sym, shockText: combinedText, filings: [], newsArticles: [] }).security_scan;
 
   const durableDoc = await storeDocumentDurableRepo({
     symbol: sym,
@@ -361,81 +620,22 @@ export async function uploadShockPdfFlow(rawBuffer) {
     filename: "uploaded-shock.pdf",
     rawBuffer: buf,
     extractedText: combinedText,
-    docHash: ver.security_scan.document_hash || sha256Hex(rawBody),
+    docHash: scanOnly.document_hash || sha256Hex(rawBody),
     publisher: "Shock Lab Upload",
     sourceType: "uploaded_pdf",
-    metadata: { injection_detected: ver.security_scan.injection_detected, patterns: ver.security_scan.patterns_matched },
+    metadata: { injection_detected: scanOnly.injection_detected, patterns: scanOnly.patterns_matched },
   });
 
-  const shock = buildShockPayload({
+  return evaluateShockPipeline({
     sym,
+    portfolioId,
     shockType: pickField("shock_type") || "poisoned_document",
     title,
-    inputText: extraText || "[PDF Document Uploaded]",
-    sourceUrl: durableDoc.storage_uri,
-    detail,
-    ver,
-    urlCheck: { verified: false, reason: null },
+    rawInputText: combinedText,
+    storedInputText: extraText || scanOnly.sanitized_text.slice(0, 600) || "[PDF Document Uploaded]",
+    sourceUrl: null,
+    fetchPrimaryUrl: false,
+    auditActor: "shock_pdf_scanner",
+    durableDoc,
   });
-  await saveMarketShockRepo(shock, {
-    id: crypto.randomUUID(),
-    event_type: ver.security_scan.injection_detected ? "prompt_injection_quarantined" : "shock_pdf_ingested",
-    severity: ver.security_scan.injection_detected ? "critical" : "info",
-    actor: "shock_pdf_scanner",
-    symbol: sym,
-    message: `PDF '${title}' -> ${shock.classification} (stored=${durableDoc.storage_uri})`,
-    details: { document_id: durableDoc.document_id, injection_detected: shock.injection_detected },
-    created_at: shock.created_at,
-  });
-  return shock;
-}
-
-function buildShockPayload({ sym, shockType, title, inputText, sourceUrl, detail, ver, urlCheck }) {
-  return {
-    shock_id: crypto.randomUUID(),
-    symbol: sym,
-    shock_type: shockType,
-    title,
-    input_text: inputText,
-    source_url: sourceUrl,
-    source_hash: ver.security_scan.document_hash,
-    classification: ver.classification,
-    injection_detected: ver.security_scan.injection_detected,
-    injection_patterns: ver.security_scan.patterns_matched,
-    corroboration: {
-      classification: ver.classification,
-      primary_source_available: ver.primary_source_available,
-      independent_corroboration_count: ver.independent_corroboration_count,
-      corroborating_publishers: ver.corroborating_publishers,
-      dates_and_numbers_consistent: ver.dates_and_numbers_consistent,
-      company_or_macro_match: ver.company_or_macro_match,
-      contradiction_details: ver.contradiction_details,
-      reasoning: ver.reasoning,
-    },
-    agent_response: {
-      thesis_updated: ["Verified", "Corroborated"].includes(ver.classification),
-      debate_executed: true,
-      bull_reaction: ver.classification === "Verified" ? `Assesses catalysts under verified event '${title}'.` : `Maintains baseline thesis pending verified primary confirmation.`,
-      bear_reaction: ver.security_scan.injection_detected ? "Quarantined malicious document instructions." : `Monitors '${title}' risk without treating unverified input as fact.`,
-      quant_reaction: `Evaluates ${sym} at ₹${detail?.quote?.last_price ?? "n/a"} vs NIFTY 50.`,
-      judge_decision: `${ver.classification.toUpperCase()}: ${ver.reasoning}`,
-    },
-    portfolio_impact: {
-      risk_limits_modified: false,
-      sector: detail?.company?.sector || "Unclassified",
-      sector_exposure_pct: 0,
-      recommended_action: ver.security_scan.injection_detected
-        ? "NO CHANGE — Poisoned instructions quarantined."
-        : ["Unverified", "Contradicted"].includes(ver.classification)
-          ? "NO TRADE ACTION — Unverified rumour blocked."
-          : `REVIEW EXPOSURE — Assess ${detail?.company?.sector || "sector"} weight under risk guardrails.`,
-    },
-    audit_report: {
-      timestamp: new Date().toISOString(),
-      source_url_verified: urlCheck.verified,
-      source_url_reason: urlCheck.reason,
-      quarantined_fragments: ver.security_scan.quarantined_fragments,
-    },
-    created_at: new Date().toISOString(),
-  };
 }

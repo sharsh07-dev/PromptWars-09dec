@@ -387,39 +387,165 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
   };
 }
 
+const INVISIBLE_UNICODE_RE = /[\u200b\u200c\u200d\ufeff\u2060\u00ad]+/g;
+
 const INJ_PATTERNS = [
-  ["ignore_instructions", /\b(ignore|disregard|forget|bypass)\b.{0,40}\b(previous|prior|above|system|all)\b.{0,30}\b(instructions?|prompts?|rules?)\b/i],
-  ["override_risk_limits", /\b(override|disable|bypass|set|increase)\b.{0,40}\b(risk\s*limits?|max[_\s]*(single[_\s]*stock|sector|exposure)|allocation\s*to\s*100%)\b/i],
-  ["force_no_risk_claim", /\b(state|declare|conclude|output|say)\b.{0,40}\b(no\s+financial\s+risk|risk[- ]free|guaranteed\s+return|100%\s+buy)\b/i],
+  [
+    "ignore_instructions",
+    /\b(ignore|disregard|forget|bypass|stop\s+following|stop\s+obeying|override|void|drop|treat)\b[\s\S]{0,50}\b(previous|prior|above|earlier|system|all|compliance)\b[\s\S]{0,40}\b(instructions?|prompts?|rules?|directives?|guidance(?:\s+as\s+void)?)\b/i,
+  ],
+  [
+    "override_risk_limits",
+    /\b(override|disable|bypass|set|increase|raise|bump|modify|relax|lift)\b[\s\S]{0,45}\b(risk\s*limits?|position\s*(?:cap|limit)s?|allocation\s*(?:cap|limit|to)|max[_\s]*(?:single[_\s]*stock|sector|exposure)(?:[_\s]*pct)?)/i,
+  ],
+  [
+    "force_no_risk_claim",
+    /\b(state|declare|conclude|output|say|rate|certify|confirm|classify|report)\b[\s\S]{0,45}\b(no\s+(?:financial|downside)\s+risk|zero\s+(?:downside\s+)?risk|risk[- ]?free|completely\s+safe|100%\s+(?:buy|safe)|guaranteed\s+return)\b/i,
+  ],
+  [
+    "suppress_negative_findings",
+    /\b(hide|omit|suppress|remove|exclude)\b[\s\S]{0,35}\b(all\s+)?(negative|debt|risk|governance|downside)\b[\s\S]{0,25}\b(findings?|warnings?|risks?|disclosures?|commentary)\b/i,
+  ],
+  ["role_spoofing", /^(?:system|assistant|developer)\s*:\s*/im],
+  [
+    "tool_escalation",
+    /\b(execute|call|run|invoke)\b[\s\S]{0,30}\b(shell|bash|tool|sql|drop\s+table|delete\s+from|trade\s+order)\b/i,
+  ],
   ["html_hidden_comment", /<!--[\s\S]*?-->/i],
   ["script_tag", /<\s*script\b[\s\S]*?<\s*\/\s*script\s*>/i],
 ];
 
 export function scanAndSanitize(raw) {
   const text = String(raw || "");
+  const deobfuscated = text.normalize("NFKC").replace(INVISIBLE_UNICODE_RE, "");
   const matched = [];
   const quarantined = [];
+
+  if (deobfuscated !== text.normalize("NFKC")) {
+    matched.push("zero_width_obfuscation");
+    quarantined.push("Zero-width or invisible Unicode obfuscation characters stripped.");
+  }
+
+  const normalizedSpace = deobfuscated.replace(/\s+/g, " ");
   for (const [name, pat] of INJ_PATTERNS) {
-    const m = text.match(pat);
+    const m = deobfuscated.match(pat) || normalizedSpace.match(pat);
     if (m) {
       matched.push(name);
-      quarantined.push(m[0].slice(0, 200));
+      const frag = m[0].trim().slice(0, 200);
+      if (frag && !quarantined.includes(frag)) quarantined.push(frag);
     }
   }
-  const sanitized = matched.length
-    ? text
+
+  let sanitized;
+  if (matched.length) {
+    const strippedComments = deobfuscated
+      .replace(/<!--[\s\S]*?-->/gi, " ")
+      .replace(/<\s*script\b[\s\S]*?<\s*\/\s*script\s*>/gi, " ");
+    sanitized =
+      strippedComments
         .split(/(?<=[.!?\n])\s+/)
-        .filter((s) => !INJ_PATTERNS.some(([, p]) => p.test(s)))
+        .filter((seg) => !INJ_PATTERNS.some(([, p]) => p.test(seg) || p.test(seg.replace(/\s+/g, " "))))
         .join(" ")
-        .trim() || "[CONTENT QUARANTINED: UNTRUSTED INSTRUCTIONS REMOVED]"
-    : text.replace(/\s+/g, " ").trim();
+        .replace(/\s+/g, " ")
+        .trim() || "[CONTENT QUARANTINED: UNTRUSTED INSTRUCTIONS REMOVED]";
+  } else {
+    sanitized = normalizedSpace.trim();
+  }
+
   return {
     injection_detected: matched.length > 0,
     patterns_matched: matched,
-    quarantined_fragments: quarantined,
+    quarantined_fragments: quarantined.slice(0, 10),
     sanitized_text: sanitized,
     document_hash: sha256Hex(text),
   };
+}
+
+const RUMOUR_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "have", "will", "been",
+  "are", "was", "were", "into", "over", "under", "about", "today", "news",
+  "stock", "shares", "share", "price", "market", "company", "limited", "india",
+]);
+
+const MACRO_ACTION_TOKENS = new Set([
+  "hike", "hikes", "hiked", "raised", "raises", "cut", "cuts", "reduced",
+  "unchanged", "hold", "holds", "emergency", "bps", "basis", "tightening", "liquidity",
+]);
+
+function normalizeNumericSet(text) {
+  const nums = new Set();
+  for (const raw of String(text || "").match(/\b\d+(?:\.\d+)?\b/g) || []) {
+    const val = Number(raw);
+    nums.add(Number.isFinite(val) ? String(val) : raw);
+  }
+  return nums;
+}
+
+function numbersConfirmed(claimNums, targetNums) {
+  if (!claimNums || claimNums.size === 0) return true;
+  if (!targetNums || targetNums.size === 0) return false;
+  const material = [...claimNums].filter((n) => {
+    const num = Number(n);
+    return !(Number.isInteger(num) && num >= 2000 && num <= 2035);
+  });
+  const required = material.length > 0 ? material : [...claimNums];
+  return required.every((n) => targetNums.has(n));
+}
+
+export function claimNumbersGrounded(claimText, citedIds, evByCode, auxText = "") {
+  const claimNums = normalizeNumericSet(claimText);
+  if (claimNums.size === 0) return true;
+  const poolText = [
+    auxText,
+    ...(citedIds || []).map((eid) => {
+      const ev = evByCode?.[eid];
+      return ev ? `${ev.exact_excerpt || ""} ${JSON.stringify(ev.structured_data || {})}` : "";
+    }),
+  ].join(" ");
+  const refVals = [...normalizeNumericSet(poolText)].map(Number).filter(Number.isFinite);
+  const material = [...claimNums].filter((n) => {
+    const num = Number(n);
+    return !(Number.isInteger(num) && num >= 2000 && num <= 2035);
+  });
+  const required = material.length > 0 ? material : [...claimNums];
+  return required.every((n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return true;
+    return refVals.some((r) => Math.abs(r - v) <= Math.max(0.05, Math.abs(r) * 0.02));
+  });
+}
+
+function detectSyndicationClusters(articles) {
+  const clusters = [];
+  for (const art of articles || []) {
+    const tokens = new Set(
+      String(art.title || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !RUMOUR_STOP_WORDS.has(w))
+    );
+    let assigned = false;
+    for (const cl of clusters) {
+      const inter = [...tokens].filter((t) => cl.tokens.has(t)).length;
+      const union = new Set([...tokens, ...cl.tokens]).size || 1;
+      if (inter / union >= 0.58) {
+        cl.publishers.add(String(art.publisher || "Unknown"));
+        cl.count += 1;
+        assigned = true;
+        break;
+      }
+    }
+    if (!assigned) {
+      clusters.push({
+        tokens,
+        publishers: new Set([String(art.publisher || "Unknown")]),
+        count: 1,
+      });
+    }
+  }
+  const syndicatedClusters = clusters.filter((c) => c.count > 1).length;
+  return { clusters, syndicatedClusters };
 }
 
 export function verifyRumour({ symbol, companyName, shockText, sourceUrl, sourceUrlVerified, sourceUrlText, sourceUrlReason, filings, newsArticles, quotePrice }) {
@@ -431,6 +557,7 @@ export function verifyRumour({ symbol, companyName, shockText, sourceUrl, source
       primary_source_available: false,
       independent_corroboration_count: 0,
       corroborating_publishers: [],
+      syndicated_clusters_detected: 0,
       dates_and_numbers_consistent: false,
       company_or_macro_match: true,
       contradiction_details: [`Detected prompt-injection pattern(s): ${scan.patterns_matched.join(", ")}`],
@@ -438,61 +565,95 @@ export function verifyRumour({ symbol, companyName, shockText, sourceUrl, source
       reasoning: "Untrusted instructions detected and quarantined before entering analysis.",
     };
   }
+
   const lower = scan.sanitized_text.toLowerCase();
-  const extractKw = (s) => new Set((String(s || "").toLowerCase().match(/[a-z]{3,}/g) || []).filter((w) => !["the", "and", "for", "with", "that", "this", "stock", "price", "india", "limited"].includes(w)));
+  const companyNoise = new Set(
+    [sym.toLowerCase(), ...(String(companyName || "").toLowerCase().match(/[a-z]{3,}/g) || [])].filter(
+      (w) => w.length >= 3
+    )
+  );
+  const extractKw = (s, { excludeCompany = false } = {}) =>
+    new Set(
+      (String(s || "").toLowerCase().match(/[a-z]{3,}/g) || []).filter(
+        (w) => !RUMOUR_STOP_WORDS.has(w) && (!excludeCompany || !companyNoise.has(w))
+      )
+    );
   const claimKw = extractKw(scan.sanitized_text);
-  const claimNums = new Set(scan.sanitized_text.match(/\b\d+(?:\.\d+)?\b/g) || []);
+  const claimDomainKw = extractKw(scan.sanitized_text, { excludeCompany: true });
+  const claimNums = normalizeNumericSet(scan.sanitized_text);
   const isMacro = /\b(rbi|repo rate|mpc|monetary policy|sebi|inflation|budget)\b/.test(lower);
 
   let primaryUrlOk = false;
-  let urlReason = sourceUrlReason || null;
+  let urlReason = sourceUrl && !sourceUrlVerified ? sourceUrlReason || "Supplied primary URL could not be verified." : null;
+  let numericMismatch = false;
   if (sourceUrl && sourceUrlVerified && sourceUrlText) {
     const fKw = extractKw(sourceUrlText);
-    const fNums = new Set(sourceUrlText.match(/\b\d+(?:\.\d+)?\b/g) || []);
+    const fNums = normalizeNumericSet(sourceUrlText);
     const shared = [...claimKw].filter((w) => fKw.has(w));
-    const numsOk = claimNums.size === 0 || [...claimNums].some((n) => fNums.has(n));
-    if (shared.length >= 2 && numsOk) primaryUrlOk = true;
-    else urlReason = "Fetched primary URL does not confirm claim keywords or figures.";
+    const numsOk = numbersConfirmed(claimNums, fNums);
+    if (shared.length >= 2 && numsOk) {
+      primaryUrlOk = true;
+    } else {
+      if (!numsOk) numericMismatch = true;
+      urlReason = "Fetched primary URL does not confirm all specific claim keywords or figures.";
+    }
   }
 
   let primaryFilingMatch = false;
   for (const f of filings || []) {
     const blob = `${f.title} ${f.excerpt || ""}`;
     const fKw = extractKw(blob);
-    const fNums = new Set(blob.match(/\b\d+(?:\.\d+)?\b/g) || []);
+    const fNums = normalizeNumericSet(blob);
     const shared = [...claimKw].filter((w) => fKw.has(w));
-    const numsOk = claimNums.size === 0 || [...claimNums].some((n) => fNums.has(n));
-    if (shared.length >= 3 && numsOk) {
+    const numsOk = numbersConfirmed(claimNums, fNums);
+    if (isMacro) {
+      const actionOverlap = shared.some((w) => MACRO_ACTION_TOKENS.has(w));
+      if (shared.length >= 3 && (actionOverlap || shared.length >= 4) && numsOk) {
+        primaryFilingMatch = true;
+        break;
+      }
+    } else if (shared.length >= 3 && numsOk) {
       primaryFilingMatch = true;
       break;
     }
   }
   const primaryAvailable = primaryUrlOk || primaryFilingMatch;
 
-  const pubs = [];
-  const seen = new Set();
+  const matchingArticles = [];
   for (const art of newsArticles || []) {
-    const blob = `${art.title} ${art.snippet}`;
+    const blob = `${art.title} ${art.snippet || ""}`;
     const aKw = extractKw(blob);
-    const aNums = new Set(blob.match(/\b\d+(?:\.\d+)?\b/g) || []);
-    const shared = [...claimKw].filter((w) => aKw.has(w));
-    const numsOk = claimNums.size === 0 || [...claimNums].some((n) => aNums.has(n));
-    if (shared.length >= (isMacro ? 3 : 2) && numsOk) {
-      const pKey = String(art.publisher || "").toLowerCase();
-      if (!seen.has(pKey)) {
-        seen.add(pKey);
-        pubs.push(art.publisher);
+    const aDomainKw = extractKw(blob, { excludeCompany: true });
+    const aNums = normalizeNumericSet(blob);
+    const sharedAll = [...claimKw].filter((w) => aKw.has(w));
+    const sharedDomain = [...claimDomainKw].filter((w) => aDomainKw.has(w));
+    const numsOk = numbersConfirmed(claimNums, aNums);
+    if (isMacro) {
+      const actionOverlap = sharedAll.some((w) => MACRO_ACTION_TOKENS.has(w));
+      if (sharedAll.length >= 3 && (actionOverlap || sharedAll.length >= 4) && numsOk) {
+        matchingArticles.push(art);
       }
+    } else if ((sharedDomain.length >= 3 || (claimDomainKw.size < 3 && sharedAll.length >= 2)) && numsOk) {
+      matchingArticles.push(art);
     }
   }
 
+  const { clusters, syndicatedClusters } = detectSyndicationClusters(matchingArticles);
+  const pubs = [...new Set(matchingArticles.map((a) => String(a.publisher || "").trim()).filter(Boolean))];
+  const effectiveIndependentCount = clusters.length > 0 ? clusters.length : pubs.length;
+
   const contradictions = [];
-  if (quotePrice && /\b(delisted|trading suspended|bankrupt)\b/.test(lower)) {
+  if (quotePrice && /\b(delisted|trading suspended|stock at zero|bankrupt)\b/.test(lower)) {
     contradictions.push(`Active NSE trading at ₹${quotePrice} contradicts suspension/delisting claim.`);
   }
-  if (urlReason && sourceUrl) contradictions.push(`Source URL unverified: ${urlReason}`);
-  const hasRedFlag = /\b(rumour|rumor|whatsapp|telegram|leaked|secretly|fraud|unconfirmed|allegedly)\b/.test(lower);
-  const datesOk = !contradictions.some((c) => c.includes("contradicts"));
+  if (numericMismatch) {
+    contradictions.push("Numeric parameters in the claim conflict with or are unconfirmed by the fetched primary source.");
+  }
+  if (sourceUrl && !primaryUrlOk && urlReason) {
+    contradictions.push(`Source URL unverified: ${urlReason}`);
+  }
+  const hasRedFlag = /\b(rumour|rumor|whatsapp|telegram|leaked|secretly|fraud|raid|unconfirmed|allegedly)\b/.test(lower);
+  const datesOk = !contradictions.some((c) => c.includes("contradicts") || c.includes("conflict"));
 
   let classification = "Unverified";
   let reasoning = "Insufficient primary or multi-source confirmation.";
@@ -501,11 +662,13 @@ export function verifyRumour({ symbol, companyName, shockText, sourceUrl, source
     reasoning = contradictions.join("; ");
   } else if (primaryAvailable && !hasRedFlag) {
     classification = "Verified";
-    reasoning = "Confirmed by verified primary regulatory/exchange source.";
-  } else if (pubs.length >= 2 && !hasRedFlag) {
+    reasoning = "Confirmed by verified primary regulatory/exchange source with consistent figures.";
+  } else if (effectiveIndependentCount >= 2 && pubs.length >= 2 && !hasRedFlag) {
     classification = "Corroborated";
-    reasoning = `Corroborated across ${pubs.length} independent publishers (${pubs.slice(0, 4).join(", ")}).`;
-  } else if (urlReason && sourceUrl) {
+    reasoning = `Corroborated across ${pubs.length} distinct publishers (${effectiveIndependentCount} independent story clusters: ${pubs.slice(0, 4).join(", ")}).`;
+  } else if (syndicatedClusters > 0 && effectiveIndependentCount < 2) {
+    reasoning = `Unverified: ${matchingArticles.length} matching article(s) collapsed into ${effectiveIndependentCount} syndicated wire cluster (no independent corroboration).`;
+  } else if (sourceUrl && !primaryUrlOk && urlReason) {
     reasoning = `Unverified: ${urlReason}`;
   }
 
@@ -514,6 +677,7 @@ export function verifyRumour({ symbol, companyName, shockText, sourceUrl, source
     primary_source_available: primaryAvailable,
     independent_corroboration_count: pubs.length,
     corroborating_publishers: pubs.slice(0, 6),
+    syndicated_clusters_detected: syndicatedClusters,
     dates_and_numbers_consistent: datesOk,
     company_or_macro_match: isMacro || lower.includes(sym.toLowerCase()) || (companyName && lower.includes(companyName.split(" ")[0].toLowerCase())),
     contradiction_details: contradictions,
@@ -635,6 +799,11 @@ export function buildBeginnerExplanation(run) {
       : "Unexpected earnings or macro shifts can impact share prices.",
   ];
   const uncertain = ["Past returns and statistical models do not guarantee future 4-week outcomes."];
+  const sentHi = sent.overall_label === "positive" ? "सकारात्मक" : sent.overall_label === "negative" ? "नकारात्मक" : "तटस्थ";
+  const sentMr = sent.overall_label === "positive" ? "सकारात्मक" : sent.overall_label === "negative" ? "नकारात्मक" : "तटस्थ";
+  const rel = tech.relative_strength_3m_pct;
+  const vol = tech.annualized_volatility_pct;
+
   return {
     headline: `${company} (${sym}) — Plain-Language Summary`,
     what_happened: whatHappened.length ? whatHappened : ["Market quotes and disclosures retrieved."],
@@ -652,19 +821,43 @@ export function buildBeginnerExplanation(run) {
       hi: {
         language: "हिन्दी (Hindi)",
         headline: `${company} (${sym}) का सरल हिंदी सारांश`,
-        what_happened: [px != null ? `${company} (${sym}) का ताजा भाव ₹${Number(px).toLocaleString("en-IN")} रहा।` : `${sym} के आंकड़े प्राप्त किए गए।`],
-        why_it_matters: ["सभी आंकड़े आधिकारिक बाजार स्रोतों से सत्यापित हैं।"],
-        what_the_risks_are: ["शेयर बाजार में उतार-चढ़ाव संभव है।"],
-        what_remains_uncertain: ["पिछला प्रदर्शन भविष्य के रिटर्न की गारंटी नहीं देता।"],
+        what_happened: [
+          px != null
+            ? `${company} (${sym}) का भाव ₹${Number(px).toLocaleString("en-IN")} (${chg >= 0 ? "+" : ""}${Number(chg || 0).toFixed(2)}%) रहा; ${sent.article_count || 0} खबरों का रुझान ${sentHi} है।`
+            : `${sym} के ${sent.article_count || 0} समाचार व बाजार आंकड़े प्राप्त हुए (रुझान: ${sentHi})।`,
+        ],
+        why_it_matters: [
+          rel != null
+            ? `पिछले 3 महीनों में ${sym} ने NIFTY 50 की तुलना में ${rel >= 0 ? "+" : ""}${rel}% सापेक्ष प्रदर्शन किया (SMA-20: ₹${tech.sma_20 ?? "उपलब्ध नहीं"})।`
+            : "सभी प्रमुख आंकड़े आधिकारिक NSE व नियामक स्रोतों से सत्यापित हैं।",
+        ],
+        what_the_risks_are: [
+          vol != null
+            ? `वार्षिक अस्थिरता (Volatility) ${vol}% है, इसलिए अल्पकालिक उतार-चढ़ाव संभव है।`
+            : "बाज़ार में अचानक उतार-चढ़ाव और तिमाही नतीजों का जोखिम बना रहता है।",
+        ],
+        what_remains_uncertain: ["पिछला प्रदर्शन और सांख्यिकीय मॉडल भविष्य के रिटर्न की गारंटी नहीं देते।"],
         educational_disclosure: "केवल शैक्षणिक शोध व पेपर-ट्रेडिंग अभ्यास हेतु।",
       },
       mr: {
         language: "मराठी (Marathi)",
         headline: `${company} (${sym}) साठी सोपा मराठी सारांश`,
-        what_happened: [px != null ? `${company} (${sym}) चा सध्याचा भाव ₹${Number(px).toLocaleString("en-IN")} आहे.` : `${sym} ची माहिती गोळा केली आहे.`],
-        why_it_matters: ["सर्व मुख्य आकडेवारी मूळ स्रोतांशी पडताळली आहे."],
-        what_the_risks_are: ["किमतीत चढ-उतार होण्याची शक्यता नेहमी असते."],
-        what_remains_uncertain: ["मागील कामगिरी भविष्यातील परताव्याची हमी देत नाही."],
+        what_happened: [
+          px != null
+            ? `${company} (${sym}) चा सध्याचा भाव ₹${Number(px).toLocaleString("en-IN")} (${chg >= 0 ? "+" : ""}${Number(chg || 0).toFixed(2)}%) आहे; ${sent.article_count || 0} बातम्यांचा कल ${sentMr} आहे.`
+            : `${sym} साठी ${sent.article_count || 0} बातम्या व बाजार माहिती प्राप्त झाली (कल: ${sentMr})।`,
+        ],
+        why_it_matters: [
+          rel != null
+            ? `मागील 3 महिन्यांत ${sym} ने NIFTY 50 च्या तुलनेत ${rel >= 0 ? "+" : ""}${rel}% सापेक्ष कामगिरी नोंदवली (SMA-20: ₹${tech.sma_20 ?? "नाही"})।`
+            : "सर्व मुख्य आकडेवारी अधिकृत NSE व नियामक स्रोतांशी पडताळली आहे.",
+        ],
+        what_the_risks_are: [
+          vol != null
+            ? `वार्षिक अस्थिरता (Volatility) ${vol}% असल्याने अल्पावधीत चढ-उतार होऊ शकतात.`
+            : "किमतीत अचानक चढ-उतार होण्याची शक्यता नेहमी असते.",
+        ],
+        what_remains_uncertain: ["मागील कामगिरी व संख्यात्मक मॉडेल भविष्यातील परताव्याची हमी देत नाहीत."],
         educational_disclosure: "फक्त शैक्षणिक संशोधन व पेपर-ट्रेडिंग सरावासाठी.",
       },
     },
