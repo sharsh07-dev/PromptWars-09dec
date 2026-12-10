@@ -332,7 +332,7 @@ class Portfolio(Base):
     __tablename__ = "portfolios"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(String(128), nullable=False, default="SignalDesk Paper Portfolio")
+    name: Mapped[str] = mapped_column(String(128), nullable=False, default="ARTHIQ Paper Portfolio")
     initial_capital: Mapped[float] = mapped_column(Float, nullable=False, default=100000.0)
     cash_balance: Mapped[float] = mapped_column(Float, nullable=False, default=100000.0)
     peak_equity: Mapped[float] = mapped_column(Float, nullable=False, default=100000.0)

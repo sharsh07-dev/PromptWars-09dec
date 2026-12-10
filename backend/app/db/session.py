@@ -30,7 +30,7 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 class Base(DeclarativeBase):
-    """Shared SQLAlchemy declarative base for all SignalDesk ORM models."""
+    """Shared SQLAlchemy declarative base for all ARTHIQ ORM models."""
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

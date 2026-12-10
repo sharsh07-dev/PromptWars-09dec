@@ -1,4 +1,4 @@
-name: SignalDesk CI
+name: ARTHIQ CI
 
 on:
   push:

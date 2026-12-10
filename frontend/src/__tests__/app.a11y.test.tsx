@@ -10,7 +10,7 @@ function createTestClient() {
   });
 }
 
-describe("SignalDesk Accessibility & Interactive Tab Navigation", () => {
+describe("ARTHIQ Accessibility & Interactive Tab Navigation", () => {
   beforeEach(() => {
     vi.stubGlobal(
       "ResizeObserver",
@@ -66,7 +66,7 @@ describe("SignalDesk Accessibility & Interactive Tab Navigation", () => {
         } else if (url.includes("/api/v1/portfolio")) {
           payload = {
             portfolio_id: "p1",
-            name: "SignalDesk Paper Portfolio",
+            name: "ARTHIQ Paper Portfolio",
             paper_trading_only: true,
             initial_capital: 100000,
             cash_balance: 100000,

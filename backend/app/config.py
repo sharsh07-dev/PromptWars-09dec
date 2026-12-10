@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Environment-backed runtime settings for SignalDesk API providers and security guardrails."""
+    """Environment-backed runtime settings for ARTHIQ API providers and security guardrails."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -12,7 +12,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "SignalDesk API"
+    app_name: str = "ARTHIQ API"
     app_version: str = "1.0.0"
     api_prefix: str = "/api/v1"
     current_phase: str = "Phase 6 — PWA and Final Polish"
@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     rbi_press_rss_url: str = "https://www.rbi.org.in/pressreleases_rss.xml"
     sebi_rss_url: str = "https://www.sebi.gov.in/sebirss.xml"
     sec_company_tickers_url: str = "https://www.sec.gov/files/company_tickers.json"
-    sec_user_agent: str = "SignalDesk/1.0 (educational-research@signaldesk.local)"
+    sec_user_agent: str = "ARTHIQ/1.0 (educational-research@arthiq.local)"
     gdelt_doc_api_url: str = "https://api.gdeltproject.org/api/v2/doc/doc"
     google_news_rss_url: str = "https://news.google.com/rss/search"
     yahoo_rss_url: str = "https://feeds.finance.yahoo.com/rss/2.0/headline"

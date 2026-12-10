@@ -28,7 +28,7 @@ export async function fetchFundamentals(symbol) {
     const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(
       yfTicker
     )}?modules=price,summaryDetail,defaultKeyStatistics,incomeStatementHistoryQuarterly,balanceSheetHistoryQuarterly,cashflowStatementHistoryQuarterly`;
-    const resp = await fetchWithTimeout(url, { headers: { "User-Agent": "SignalDesk/1.0" } }, 7500);
+    const resp = await fetchWithTimeout(url, { headers: { "User-Agent": "ARTHIQ/1.0" } }, 7500);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const json = await resp.json();
     const res = json?.quoteSummary?.result?.[0] || {};
@@ -143,7 +143,7 @@ export async function fetchFilingsAndSec(symbol) {
   const target = ADR_SEC_TICKERS[sym];
   if (target) {
     try {
-      const ua = "SignalDesk/1.0 (educational-research@signaldesk.local)";
+      const ua = "ARTHIQ/1.0 (educational-research@arthiq.local)";
       const r1 = await fetchWithTimeout(SEC_TICKERS_URL, { headers: { "User-Agent": ua } }, 7000);
       if (r1.ok) {
         const tJson = await r1.json();

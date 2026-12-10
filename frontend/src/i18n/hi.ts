@@ -2,11 +2,11 @@ import type { TranslationDict } from "./en";
 
 export const hi: TranslationDict = {
   // Brand & Header
-  "brand.name": "SignalDesk",
+  "brand.name": "ARTHIQ",
   "brand.tagline": "इक्विटी रिसर्च · NSE/BSE",
   "brand.returnOverview": " — बाज़ार अवलोकन पर वापस जाएँ",
   "nav.skipToMain": "मुख्य सामग्री पर जाएँ",
-  "nav.ariaLabel": "SignalDesk कार्यक्षेत्र नेविगेशन",
+  "nav.ariaLabel": "ARTHIQ कार्यक्षेत्र नेविगेशन",
   "nav.markets": "बाज़ार",
   "nav.stocks": "शेयर",
   "nav.research": "रिसर्च",
@@ -31,7 +31,7 @@ export const hi: TranslationDict = {
   "hero.ctaResearch": "नई रिसर्च",
   "hero.activeSection": "सक्रिय अनुभाग: {headline}",
   "hero.loadingView": "दृश्य लोड हो रहा है…",
-  "footer.left": "SignalDesk · स्वायत्त इक्विटी रिसर्च",
+  "footer.left": "ARTHIQ · स्वायत्त इक्विटी रिसर्च",
   "footer.right": "केवल शैक्षणिक शोध व पेपर-ट्रेडिंग हेतु। यह निवेश सलाह नहीं है।",
 
   // Tab Titles & Subtexts
@@ -321,7 +321,7 @@ export const hi: TranslationDict = {
 
   // Market Shock Arena Panel
   "shock.title": "मार्केट शॉक एरीना एवं सुरक्षा रक्षा",
-  "shock.subtitle": "परीक्षण करें कि SignalDesk वास्तविक मैक्रो झटकों, झूठी धोखाधड़ी अफवाहों और छिपे प्रॉम्प्ट-इंजेक्शन वाली PDF से कैसे निपटता है।",
+  "shock.subtitle": "परीक्षण करें कि ARTHIQ वास्तविक मैक्रो झटकों, झूठी धोखाधड़ी अफवाहों और छिपे प्रॉम्प्ट-इंजेक्शन वाली PDF से कैसे निपटता है।",
   "shock.preset1Label": "1. वास्तविक मैक्रो शॉक (RBI दर)",
   "shock.preset2Label": "2. झूठी धोखाधड़ी अफवाह",
   "shock.preset3Label": "3. ज़हरीली PDF / प्रॉम्प्ट इंजेक्शन",
@@ -400,5 +400,5 @@ export const hi: TranslationDict = {
   "settings.offlineDesc": "खोली गई रिसर्च रिपोर्ट मूल प्राप्ति समय के साथ ऑफ़लाइन पठन हेतु स्थानीय रूप से सहेजी जाती हैं। लाइव भाव कैश नहीं किए जाते।",
   "settings.offlineEmpty": "अभी कोई ऑफ़लाइन रिपोर्ट सहेजी नहीं गई है। सहेजने के लिए रिसर्च में कोई रिपोर्ट खोलें।",
   "settings.snapshotPrefix": "स्नैपशॉट: {ts}",
-  "settings.disclaimer": "SignalDesk · केवल शैक्षणिक इक्विटी शोध व पेपर-ट्रेडिंग हेतु; वास्तविक निवेश से पहले SEBI-पंजीकृत सलाहकार से परामर्श लें।",
+  "settings.disclaimer": "ARTHIQ · केवल शैक्षणिक इक्विटी शोध व पेपर-ट्रेडिंग हेतु; वास्तविक निवेश से पहले SEBI-पंजीकृत सलाहकार से परामर्श लें।",
 };

@@ -31,7 +31,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error("SignalDesk panel boundary caught error:", error, info.componentStack);
+    console.error("ARTHIQ panel boundary caught error:", error, info.componentStack);
   }
 
   render(): ReactNode {

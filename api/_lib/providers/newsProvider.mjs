@@ -6,7 +6,7 @@ const YAHOO_RSS = "https://feeds.finance.yahoo.com/rss/2.0/headline";
 
 async function fetchRssFeed(url, feedName, defaultPub, retrievedAt) {
   try {
-    const resp = await fetchWithTimeout(url, { headers: { "User-Agent": "SignalDesk/1.0" } }, 7000);
+    const resp = await fetchWithTimeout(url, { headers: { "User-Agent": "ARTHIQ/1.0" } }, 7000);
     if (!resp.ok) return { articles: [], status: `unavailable (HTTP ${resp.status})` };
     const xml = await resp.text();
     const parsed = parseRssItems(xml, 18)

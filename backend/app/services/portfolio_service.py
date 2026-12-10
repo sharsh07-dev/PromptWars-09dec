@@ -38,7 +38,7 @@ class PortfolioService:
         idx = await self.market_provider.get_index_data("NIFTY 50")
         rules = RiskRules()
         portfolio = Portfolio(
-            name="SignalDesk Paper Portfolio",
+            name="ARTHIQ Paper Portfolio",
             initial_capital=rules.starting_capital,
             cash_balance=rules.starting_capital,
             peak_equity=rules.starting_capital,

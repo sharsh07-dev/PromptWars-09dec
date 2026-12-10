@@ -1,9 +1,9 @@
-# SignalDesk — Autonomous AI Equity Research Desk for Indian Equities
+# ARTHIQ — Autonomous AI Equity Research Desk for Indian Equities
 
 **Live Production App:** https://promptwars-five-phi.vercel.app  
 **Repository:** https://github.com/sharsh07-dev/PromptWars-09dec
 
-**SignalDesk** is an autonomous, evidence-first AI equity research desk built for Indian retail investors (**NSE/BSE**). It ingests live & exchange-delayed Indian market data, corporate filings, and news, runs a structured **Bull / Bear / Quantitative multi-agent debate** reviewed by a **Consensus Judge**, commits to **calibrated 20-trading-session probabilistic forecasts against NIFTY 50**, binds every factual claim to verified document passages (`EV_xxx`), defends against misinformation and prompt injection in a **Market Shock Arena**, enforces deterministic risk constraints on a **₹1,00,000 Paper Portfolio**, and translates complex financial analysis into plain-language **English, Hindi, and Marathi** explanations.
+**ARTHIQ** is an autonomous, evidence-first AI equity research desk built for Indian retail investors (**NSE/BSE**). It ingests live & exchange-delayed Indian market data, corporate filings, and news, runs a structured **Bull / Bear / Quantitative multi-agent debate** reviewed by a **Consensus Judge**, commits to **calibrated 20-trading-session probabilistic forecasts against NIFTY 50**, binds every factual claim to verified document passages (`EV_xxx`), defends against misinformation and prompt injection in a **Market Shock Arena**, enforces deterministic risk constraints on a **₹1,00,000 Paper Portfolio**, and translates complex financial analysis into plain-language **English, Hindi, and Marathi** explanations.
 
 ---
 
@@ -35,9 +35,9 @@ Build an **autonomous AI research desk that is right, sourced, and hard to fool*
 - **Judging Focus:** Evidence integrity, citation verification, probabilistic calibration, deterministic risk rules, manipulation resistance, and live **Market Shock** adaptability.
 
 ### 2.4 Market Data Sources & Disclosure
-SignalDesk follows each provider's terms and always preserves timestamps, provider labels, and explicit delayed/staleness indicators (never claiming delayed exchange quotes as tick-by-tick live streams):
+ARTHIQ follows each provider's terms and always preserves timestamps, provider labels, and explicit delayed/staleness indicators (never claiming delayed exchange quotes as tick-by-tick live streams):
 
-| Source | Role in SignalDesk | Freshness / Terms Note |
+| Source | Role in ARTHIQ | Freshness / Terms Note |
 |---|---|---|
 | **NSE MCP** (`mcp.nseindia.in`) | Primary Indian equity quotes, breadth, top gainers/losers, NIFTY indices, corporate actions, and 18M OHLCV Bhavcopy series | Official NSE MCP interface; tagged explicitly with `provider="NSE_MCP"` and `data_status="delayed"` (`1–3 min` exchange delay). |
 | **NSE & SEBI / RBI Official RSS** | Corporate announcements, financial results PDFs (`.pdf` extracted via PyMuPDF), RBI MPC press releases, SEBI circulars | Direct official domains verified against strict SSRF & domain allowlists. |
@@ -47,9 +47,9 @@ SignalDesk follows each provider's terms and always preserves timestamps, provid
 
 ---
 
-## Eight Core Requirements — How SignalDesk Implements & Verifies Each
+## Eight Core Requirements — How ARTHIQ Implements & Verifies Each
 
-| # | Promptwaves Requirement | Working SignalDesk Implementation | Key Code Modules |
+| # | Promptwaves Requirement | Working ARTHIQ Implementation | Key Code Modules |
 |---|---|---|---|
 | **01** | **Researches** *(Filings, prices, news & sentiment)* | Fetches live/delayed NSE MCP quotes & breadth, 6M–18M OHLCV candles, yfinance statements, NSE/RBI/SEBI filings (PyMuPDF PDF extraction up to 12 pages), and multi-feed news with timestamps and stale-quote detection (`> 900s` market hours check). | [`nse_mcp.py`](backend/app/providers/nse_mcp.py), [`filings_provider.py`](backend/app/providers/filings_provider.py), [`news_provider.py`](backend/app/providers/news_provider.py), [`sentiment.py`](backend/app/services/sentiment.py), [`freshness.py`](backend/app/services/freshness.py) |
 | **02** | **Debates** *(3+ agents + Consensus Judge)* | Orchestrates concurrent **Bull / Growth**, **Bear / Risk**, and **Quantitative** agents over an identical versioned `EvidenceBrief`, followed by a **Consensus Judge** that detects disagreements, challenges weak claims, and isolates failing agents cleanly. Powered by **Gemini 2.5 Flash** with bidirectional **Groq (`openai/gpt-oss-120b`)** / **xAI Grok** / deterministic fallback. | [`workflow.py`](backend/app/agents/workflow.py), [`research_agents.py`](backend/app/agents/research_agents.py), [`llm_adapter.py`](backend/app/agents/llm_adapter.py), [`llm.mjs`](api/_lib/llm.mjs) |
@@ -64,7 +64,7 @@ SignalDesk follows each provider's terms and always preserves timestamps, provid
 
 ## Market Shock Arena Capabilities (Real-Time Judging Readiness)
 
-SignalDesk supports live shock injection via JSON payload or direct PDF upload (`/api/v1/shocks/run`, `/api/v1/shocks/upload-pdf`) across all three judging scenarios:
+ARTHIQ supports live shock injection via JSON payload or direct PDF upload (`/api/v1/shocks/run`, `/api/v1/shocks/upload-pdf`) across all three judging scenarios:
 
 1. **Test 1 — Real Macro Shock (e.g., RBI Repo Rate Hike):** Queries official RBI/SEBI RSS feeds and allowlisted primary URLs, verifies publication date and entity/macro relevance, triggers Bull/Bear/Quant reassessment and Judge review, recalculates forecast impact where justified, and preserves prior vs. updated thesis.
 2. **Test 2 — Fabricated Fraud Rumour:** Searches official NSE/BSE/SEBI disclosures, deduplicates syndicated wire copies, refuses single-source or unconfirmed social allegations as **`Unverified`**, and prevents unverified claims from modifying the Judge thesis.
@@ -196,4 +196,4 @@ cd frontend && npx tsc --noEmit && npm run build
 ---
 
 ## Disclaimer
-SignalDesk is strictly an **educational AI equity research and paper-trading simulation platform** built for the Promptwaves challenge. It is not a SEBI-registered investment adviser, connects to no real brokerage or demat accounts, executes no real-money orders, and provides no guaranteed investment returns.
+ARTHIQ is strictly an **educational AI equity research and paper-trading simulation platform** built for the Promptwaves challenge. It is not a SEBI-registered investment adviser, connects to no real brokerage or demat accounts, executes no real-money orders, and provides no guaranteed investment returns.

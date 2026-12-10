@@ -14,7 +14,7 @@ const YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search";
 export async function resolveYahooMetadata(query) {
   try {
     const url = `${YAHOO_SEARCH_URL}?q=${encodeURIComponent(query)}&quotesCount=8&newsCount=0`;
-    const resp = await fetchWithTimeout(url, { headers: { "User-Agent": "SignalDesk/1.0" } }, 5500);
+    const resp = await fetchWithTimeout(url, { headers: { "User-Agent": "ARTHIQ/1.0" } }, 5500);
     if (!resp.ok) return [];
     const data = await resp.json();
     const out = [];

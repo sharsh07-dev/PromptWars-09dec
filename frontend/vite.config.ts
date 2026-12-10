@@ -13,8 +13,8 @@ export default defineConfig({
       registerType: "autoUpdate",
       includeAssets: ["favicon.svg", "pwa-192x192.png", "pwa-512x512.png"],
       manifest: {
-        name: "SignalDesk — Autonomous AI Equity Research Desk",
-        short_name: "SignalDesk",
+        name: "ARTHIQ — Autonomous AI Equity Research Desk",
+        short_name: "ARTHIQ",
         description:
           "Evidence-first Indian equity research, multi-agent debate, calibrated forecasts, and paper portfolio.",
         theme_color: "#C4EB2B",
@@ -53,7 +53,7 @@ export default defineConfig({
               url.pathname.startsWith("/api/v1/evidence/"),
             handler: "NetworkFirst",
             options: {
-              cacheName: "signaldesk-research-cache",
+              cacheName: "arthiq-research-cache",
               expiration: {
                 maxEntries: 30,
                 maxAgeSeconds: 60 * 60 * 24 * 7,

@@ -1,8 +1,8 @@
 {
-  "name": "signaldesk",
+  "name": "arthiq",
   "version": "1.0.0",
   "private": true,
-  "description": "SignalDesk Autonomous AI Equity Research Desk & Vercel Serverless API",
+  "description": "ARTHIQ Autonomous AI Equity Research Desk & Vercel Serverless API",
   "scripts": {
     "migrate": "node migrations/run.mjs",
     "test:api": "node --test api/tests/*.test.mjs",

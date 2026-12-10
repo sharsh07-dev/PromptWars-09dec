@@ -155,7 +155,7 @@ class NewsProvider:
             url = f"{self.settings.google_news_rss_url}?q={quote_plus(q)}&hl=en-IN&gl=IN&ceid=IN:en"
             try:
                 async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-                    resp = await client.get(url, headers={"User-Agent": "SignalDesk/0.2"})
+                    resp = await client.get(url, headers={"User-Agent": "ARTHIQ/0.2"})
                     resp.raise_for_status()
                     xml_bytes = resp.content
                 root = ET.fromstring(xml_bytes)
@@ -201,7 +201,7 @@ class NewsProvider:
         url = f"{self.settings.yahoo_rss_url}?s={quote_plus(symbol)}.NS&region=IN&lang=en-IN"
         try:
             async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-                resp = await client.get(url, headers={"User-Agent": "SignalDesk/0.2"})
+                resp = await client.get(url, headers={"User-Agent": "ARTHIQ/0.2"})
                 resp.raise_for_status()
                 xml_bytes = resp.content
         except Exception as exc:

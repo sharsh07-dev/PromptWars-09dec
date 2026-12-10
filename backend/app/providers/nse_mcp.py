@@ -98,7 +98,7 @@ class NSEMarketDataProvider(MarketDataProvider):
         cached = self._cache_get(cache_key, ttl_sec=300.0)
         if isinstance(cached, list):
             return cast(list[dict[str, str | None]], cached)
-        headers = {"User-Agent": "SignalDesk/0.1"}
+        headers = {"User-Agent": "ARTHIQ/0.1"}
         params: dict[str, str | int] = {"q": query, "quotesCount": 8, "newsCount": 0}
         try:
             async with httpx.AsyncClient(timeout=6.0) as client:

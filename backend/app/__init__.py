@@ -1,2 +1,2 @@
-"""SignalDesk backend package."""
+"""ARTHIQ backend package."""
 

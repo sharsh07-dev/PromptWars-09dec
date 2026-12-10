@@ -1,10 +1,10 @@
 export const en = {
   // Brand & Header
-  "brand.name": "SignalDesk",
+  "brand.name": "ARTHIQ",
   "brand.tagline": "Equity Research · NSE/BSE",
   "brand.returnOverview": " — Return to Markets overview",
   "nav.skipToMain": "Skip to main content",
-  "nav.ariaLabel": "SignalDesk workspace navigation",
+  "nav.ariaLabel": "ARTHIQ workspace navigation",
   "nav.markets": "Markets",
   "nav.stocks": "Stocks",
   "nav.research": "Research",
@@ -29,7 +29,7 @@ export const en = {
   "hero.ctaResearch": "New Research",
   "hero.activeSection": "Active section: {headline}",
   "hero.loadingView": "Loading view…",
-  "footer.left": "SignalDesk · Autonomous Equity Research",
+  "footer.left": "ARTHIQ · Autonomous Equity Research",
   "footer.right": "Educational research & paper-trading only. Not investment advice.",
 
   // Tab Titles & Subtexts
@@ -319,7 +319,7 @@ export const en = {
 
   // Market Shock Arena Panel
   "shock.title": "Market Shock Arena & Security Defence",
-  "shock.subtitle": "Test how SignalDesk handles genuine macro/corporate shocks, unverified fraud rumours, and poisoned PDFs with hidden prompt-injection commands.",
+  "shock.subtitle": "Test how ARTHIQ handles genuine macro/corporate shocks, unverified fraud rumours, and poisoned PDFs with hidden prompt-injection commands.",
   "shock.preset1Label": "1. Real Macro Shock (RBI Rate)",
   "shock.preset2Label": "2. Fake Fraud Rumour",
   "shock.preset3Label": "3. Poisoned PDF / Prompt Injection",
@@ -398,7 +398,7 @@ export const en = {
   "settings.offlineDesc": "Previously opened non-sensitive research reports are stored locally for offline reading with their original retrieval timestamp. Live quotes are never cached as current.",
   "settings.offlineEmpty": "No research reports cached offline yet. Open any report in Research to cache it.",
   "settings.snapshotPrefix": "Snapshot: {ts}",
-  "settings.disclaimer": "SignalDesk · Educational equity research & paper-trading only; consult a SEBI-registered advisor before investing real capital.",
+  "settings.disclaimer": "ARTHIQ · Educational equity research & paper-trading only; consult a SEBI-registered advisor before investing real capital.",
 } as const;
 
 export type TranslationKey = keyof typeof en;

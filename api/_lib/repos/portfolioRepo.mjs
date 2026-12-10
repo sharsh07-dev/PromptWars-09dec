@@ -34,7 +34,7 @@ async function ensurePortfolioRow(client, { lock = false, portfolioId = DEFAULT_
   const lockClause = lock ? "FOR UPDATE" : "";
   let res = await client.query(`SELECT * FROM portfolios WHERE id = $1 ${lockClause}`, [pid]);
   if (res.rows.length > 0) return res.rows[0];
-  const label = pid === DEFAULT_PORTFOLIO_ID ? "SignalDesk Paper Portfolio" : "SignalDesk Session Paper Portfolio";
+  const label = pid === DEFAULT_PORTFOLIO_ID ? "ARTHIQ Paper Portfolio" : "ARTHIQ Session Paper Portfolio";
   await client.query(
     `INSERT INTO portfolios (id, name, initial_capital, cash_balance, peak_equity, benchmark, risk_rules_json)
      VALUES ($1, $2, 100000, 100000, 100000, 'NIFTY 50', $3::jsonb)

@@ -146,7 +146,7 @@ def test_risk_engine_rejects_short_sell_and_missing_price():
 def test_portfolio_api_endpoints():
     fake_portfolio = {
         "portfolio_id": "22222222-2222-2222-2222-222222222222",
-        "name": "SignalDesk Paper Portfolio",
+        "name": "ARTHIQ Paper Portfolio",
         "paper_trading_only": True,
         "initial_capital": 100000.0,
         "cash_balance": 92500.0,
