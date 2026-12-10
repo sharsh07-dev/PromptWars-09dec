@@ -1,3 +1,4 @@
+import { logWarn } from "../logger.mjs";
 import { callMcpTool, fetchWithTimeout } from "./http.mjs";
 import {
   normalizeCandleDto,
@@ -35,7 +36,8 @@ export async function resolveYahooMetadata(query) {
       });
     }
     return out;
-  } catch {
+  } catch (err) {
+    logWarn("yahoo_metadata_lookup_failed", err);
     return [];
   }
 }
@@ -142,8 +144,8 @@ export async function searchCompanies(query) {
               provider: "NSE_MCP",
             });
           }
-        } catch {
-          // Skip unavailable fallback company lookup
+        } catch (err) {
+          logWarn("company_fallback_lookup_failed", err);
         }
       }
     }
@@ -165,7 +167,12 @@ export async function getQuote(symbol) {
     let payload = await callMcpTool(NSE_CMMKT_MCP, "cm_get_stock_quote", { symbol: sym });
     let stock = payload.stock;
     if (!stock) {
-      const sme = await callMcpTool(NSE_CMMKT_MCP, "cm_get_sme_stocks", { limit: 10, symbolFilter: sym }).catch(() => ({}));
+      const sme = await callMcpTool(NSE_CMMKT_MCP, "cm_get_sme_stocks", { limit: 10, symbolFilter: sym }).catch(
+        (err) => {
+          logWarn("sme_stock_fallback_failed", err, { sym });
+          return {};
+        }
+      );
       const match = (sme.stocks || []).find((s) => String(s.symbol || "").toUpperCase() === sym);
       if (match) {
         payload = { updatedAt: sme.updatedAt, stock: match };
@@ -183,7 +190,8 @@ export async function getIndexQuote(indexName = "NIFTY 50") {
     const payload = await callMcpTool(NSE_CMMKT_MCP, "cm_get_index_quote", { indexName });
     const idx = payload.index;
     return idx ? { index_name: idx.indexName || indexName, last: idx.last ?? null } : null;
-  } catch {
+  } catch (err) {
+    logWarn("index_quote_lookup_failed", err, { indexName });
     return null;
   }
 }
@@ -198,7 +206,8 @@ export async function getCorporateActions(symbol) {
       purpose: String(a.purpose || ""),
       adjustment_factor: a.adjustmentFactor ?? null,
     }));
-  } catch {
+  } catch (err) {
+    logWarn("corporate_actions_lookup_failed", err, { symbol });
     return [];
   }
 }
@@ -246,7 +255,8 @@ export async function getStockHistory(symbol, months = 6) {
       const next = String(p.next_end_date || "").trim();
       if (!next || next === cursor || rows.length === 0) break;
       cursor = next;
-    } catch {
+    } catch (err) {
+      logWarn("stock_history_fallback_chunk_failed", err, { symbol: sym });
       break;
     }
   }
@@ -298,7 +308,8 @@ export async function getIndexHistory(indexName = "NIFTY 50", months = 18) {
       const next = String(p.next_end_date || "").trim();
       if (!next || next === cursor || rows.length === 0) break;
       cursor = next;
-    } catch {
+    } catch (err) {
+      logWarn("index_history_fallback_chunk_failed", err, { indexName });
       break;
     }
   }

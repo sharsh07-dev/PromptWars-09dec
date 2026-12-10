@@ -1,12 +1,12 @@
 import json
 import uuid
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.research_agents import MultiAgentResearcher
+from app.agents.research_agents import AnalystRole, MultiAgentResearcher
 from app.agents.schemas import (
     AgentReport,
     DebateGateSummary,
@@ -14,10 +14,21 @@ from app.agents.schemas import (
     JudgeDecision,
     MultiAgentDebateResult,
 )
-from app.agents.workflow import create_research_debate_graph, state_to_debate_result
+from app.agents.workflow import ResearchState, create_research_debate_graph, state_to_debate_result
 from app.db.models import AgentArgument, AuditLog, Company, Forecast, ResearchRun
 from app.services.forecast_service import ForecastService
 from app.services.research_service import ResearchService
+
+
+def _coerce_analyst_role(agent_name: str) -> AnalystRole:
+    """Validate and narrow persisted agent names to an explicit `AnalystRole` literal."""
+    if agent_name == "bull_researcher":
+        return "bull_researcher"
+    if agent_name == "bear_researcher":
+        return "bear_researcher"
+    if agent_name == "quant_researcher":
+        return "quant_researcher"
+    raise ValueError(f"Unsupported analyst role '{agent_name}'")
 
 
 class DebateService:
@@ -168,7 +179,7 @@ class DebateService:
         yield f"event: status\ndata: {json.dumps({'stage': 'started', 'symbol': run.symbol, 'run_id': str(run.id)})}\n\n"
 
         graph = create_research_debate_graph(self.researcher)
-        accumulated: dict[str, Any] = {
+        accumulated: ResearchState = {
             "run_id": str(run.id),
             "symbol": run.symbol,
             "brief": brief,
@@ -179,7 +190,7 @@ class DebateService:
             stream_mode="updates",
         ):
             for node_name, delta in chunk.items():
-                accumulated.update(delta)
+                accumulated.update(cast(ResearchState, delta))
                 payload: dict[str, Any] = {"node": node_name, "symbol": run.symbol}
                 if node_name in {"bull_node", "bear_node", "quant_node"}:
                     key = {
@@ -201,7 +212,7 @@ class DebateService:
 
                 yield f"event: node\ndata: {json.dumps(payload)}\n\n"
 
-        result = state_to_debate_result(accumulated)  # type: ignore[arg-type]
+        result = state_to_debate_result(accumulated)
         await self._persist_debate(db, run, result)
         result.forecast = await self._ensure_forecast_committed(db, run, result)
         yield f"event: node\ndata: {json.dumps({'node': 'forecast_commit', 'symbol': run.symbol, 'headline': result.forecast.get('headline')})}\n\n"
@@ -221,7 +232,7 @@ class DebateService:
 
         def _to_report(row: AgentArgument) -> AgentReport:
             return AgentReport(
-                agent=row.agent_name,  # type: ignore[arg-type]
+                agent=_coerce_analyst_role(row.agent_name),
                 role=row.role,
                 summary=row.summary,
                 arguments=row.arguments_json,

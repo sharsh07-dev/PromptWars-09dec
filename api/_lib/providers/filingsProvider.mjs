@@ -1,3 +1,4 @@
+import { logWarn } from "../logger.mjs";
 import { fetchWithTimeout, sha256Hex } from "./http.mjs";
 import { normalizeFilingDto, parseRssItems, stripTags } from "./normalizers.mjs";
 import { resolveYahooMetadata } from "./marketProvider.mjs";
@@ -134,7 +135,8 @@ export async function fetchFilingsAndSec(symbol) {
     } else {
       nseStatus = `degraded (HTTP ${resp.status})`;
     }
-  } catch {
+  } catch (err) {
+    logWarn("nse_announcements_rss_failed", err, { symbol: sym });
     nseStatus = "unavailable";
   }
 
@@ -185,7 +187,8 @@ export async function fetchFilingsAndSec(symbol) {
           }
         }
       }
-    } catch {
+    } catch (err) {
+      logWarn("sec_edgar_submissions_failed", err, { symbol: sym });
       secStatus = "unavailable";
     }
   }
@@ -206,7 +209,8 @@ export async function fetchRbiPressReleases() {
       document_url: it.link,
       excerpt: stripTags(`${it.title}. ${it.description}`).slice(0, 700),
     }));
-  } catch {
+  } catch (err) {
+    logWarn("rbi_press_releases_rss_failed", err);
     return [];
   }
 }

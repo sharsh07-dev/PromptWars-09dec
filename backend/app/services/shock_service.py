@@ -142,31 +142,23 @@ class MarketShockService:
             "recommended_action": recommended_action,
         }
 
-    async def run_shock(
+    async def _gather_corroboration_feeds(
         self,
         db: AsyncSession,
         *,
-        symbol: str,
-        shock_type: ShockType,
+        sym: str,
         title: str,
-        input_text: str,
-        source_url: str | None = None,
-        pdf_bytes: bytes | None = None,
-    ) -> dict[str, Any]:
-        """Verify an incoming shock/rumour/document, run sanitized LangGraph reassessment, and log audit telemetry."""
-        sym = symbol.strip().upper()
-        extracted_text = self._extract_shock_text(input_text, pdf_bytes)
-        url_validation, safe_url, source_url_verified, source_url_reason, source_url_text = (
-            await self._verify_external_url(source_url)
-        )
-
+        extracted_text: str,
+    ) -> tuple[str, str, float | None, list[Any], list[Any], dict[str, Any]]:
+        """Collect company metadata, NSE filings, company news, and regulatory/macro feeds."""
         market_svc = MarketService(provider=self.market_provider)
         detail = await market_svc.get_company_detail(db, sym)
         comp_info = (detail or {}).get("company") or {}
         quote = (detail or {}).get("quote") or {}
         company_name = comp_info.get("name") or sym
         sector = comp_info.get("sector") or "Unclassified"
-        live_price = quote.get("last_price") if quote.get("data_status") != "unavailable" else None
+        live_price_raw = quote.get("last_price") if quote.get("data_status") != "unavailable" else None
+        live_price = float(live_price_raw) if live_price_raw is not None else None
 
         combined_lower = f"{title} {extracted_text}".lower()
         is_macro_or_reg = any(
@@ -185,33 +177,34 @@ class MarketShockService:
             macro_news = await self.news_provider.discover_company_news("RBI MPC repo rate", company_name="Reserve Bank of India")
             macro_articles = macro_news.articles
 
-        ver = RumourVerifier.verify(
-            symbol=sym,
-            company_name=company_name,
-            shock_text=extracted_text,
-            source_url=source_url,
-            source_url_verified=source_url_verified,
-            source_url_text=source_url_text,
-            source_url_reason=source_url_reason,
-            filings=[*filings, *reg_filings],
-            news_articles=[*news_res.articles, *macro_articles],
-            allowed_filing_domains=self.settings.allowed_filing_domains,
-            quote_price=float(live_price) if live_price else None,
+        return (
+            company_name,
+            sector,
+            live_price,
+            [*filings, *reg_filings],
+            [*news_res.articles, *macro_articles],
+            reg_status,
         )
 
-        prev_run, baseline_dict, forecast_before = await self._load_prior_context(db, sym)
-        debate_result, updated_run_id, forecast_after = await self._reassess_with_real_agents(
-            db=db,
-            sym=sym,
-            company_name=company_name,
-            title=title,
-            source_url=safe_url,
-            ver=ver,
-            prev_run=prev_run,
-            baseline_dict=baseline_dict,
-        )
-        portfolio_impact = await self._evaluate_portfolio_shock_impact(db, sym=sym, sector=sector, ver=ver)
-
+    @staticmethod
+    def _build_shock_report_payloads(
+        *,
+        sym: str,
+        shock_type: ShockType,
+        source_url: str | None,
+        source_url_verified: bool,
+        source_url_reason: str | None,
+        url_validation: Any,
+        reg_status: dict[str, Any],
+        ver: RumourVerificationResult,
+        prev_run: ResearchRun,
+        debate_result: MultiAgentDebateResult,
+        updated_run_id: str | None,
+        forecast_before: dict[str, Any] | None,
+        forecast_after: dict[str, Any] | None,
+        portfolio_impact: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Assemble structured agent response and immutable audit report payloads."""
         verified_class = ver.classification in {"Verified", "Corroborated"}
         agent_response = {
             "thesis_updated": verified_class,
@@ -248,6 +241,72 @@ class MarketShockService:
             "agent_response": agent_response,
             "portfolio_impact": portfolio_impact,
         }
+        return agent_response, audit_report
+
+    async def run_shock(
+        self,
+        db: AsyncSession,
+        *,
+        symbol: str,
+        shock_type: ShockType,
+        title: str,
+        input_text: str,
+        source_url: str | None = None,
+        pdf_bytes: bytes | None = None,
+    ) -> dict[str, Any]:
+        """Verify an incoming shock/rumour/document, run sanitized LangGraph reassessment, and log audit telemetry."""
+        sym = symbol.strip().upper()
+        extracted_text = self._extract_shock_text(input_text, pdf_bytes)
+        url_validation, safe_url, source_url_verified, source_url_reason, source_url_text = (
+            await self._verify_external_url(source_url)
+        )
+
+        company_name, sector, live_price, filings, news_articles, reg_status = await self._gather_corroboration_feeds(
+            db, sym=sym, title=title, extracted_text=extracted_text
+        )
+
+        ver = RumourVerifier.verify(
+            symbol=sym,
+            company_name=company_name,
+            shock_text=extracted_text,
+            source_url=source_url,
+            source_url_verified=source_url_verified,
+            source_url_text=source_url_text,
+            source_url_reason=source_url_reason,
+            filings=filings,
+            news_articles=news_articles,
+            allowed_filing_domains=self.settings.allowed_filing_domains,
+            quote_price=live_price,
+        )
+
+        prev_run, baseline_dict, forecast_before = await self._load_prior_context(db, sym)
+        debate_result, updated_run_id, forecast_after = await self._reassess_with_real_agents(
+            db=db,
+            sym=sym,
+            company_name=company_name,
+            title=title,
+            source_url=safe_url,
+            ver=ver,
+            prev_run=prev_run,
+            baseline_dict=baseline_dict,
+        )
+        portfolio_impact = await self._evaluate_portfolio_shock_impact(db, sym=sym, sector=sector, ver=ver)
+        agent_response, audit_report = self._build_shock_report_payloads(
+            sym=sym,
+            shock_type=shock_type,
+            source_url=source_url,
+            source_url_verified=source_url_verified,
+            source_url_reason=source_url_reason,
+            url_validation=url_validation,
+            reg_status=reg_status,
+            ver=ver,
+            prev_run=prev_run,
+            debate_result=debate_result,
+            updated_run_id=updated_run_id,
+            forecast_before=forecast_before,
+            forecast_after=forecast_after,
+            portfolio_impact=portfolio_impact,
+        )
 
         shock_row = MarketShock(
             symbol=sym,

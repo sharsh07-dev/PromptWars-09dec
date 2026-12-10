@@ -11,6 +11,8 @@ from app.agents.schemas import (
     JudgeDecision,
 )
 
+AnalystRole = Literal["bull_researcher", "bear_researcher", "quant_researcher"]
+
 BULL_SYSTEM_PROMPT = (
     "You are the Bull / Growth Researcher in an institutional Indian equity research team. "
     "Analyze ONLY the provided EvidenceBrief. Identify positive business developments, revenue and margin strengths, "
@@ -126,7 +128,7 @@ class MultiAgentResearcher:
     async def _execute_analyst(
         self,
         *,
-        agent_key: str,
+        agent_key: AnalystRole,
         system_prompt: str,
         brief: EvidenceBrief,
         deterministic_fn: Any,
@@ -139,7 +141,7 @@ class MultiAgentResearcher:
             schema=AgentReport,
         )
         if llm_res is not None:
-            llm_res.agent = agent_key  # type: ignore[assignment]
+            llm_res.agent = agent_key
             if not llm_res.model_info or llm_res.model_info == "deterministic_evidence_v1":
                 llm_res.model_info = self.llm.model_label()
             llm_res.execution_mode = "llm"

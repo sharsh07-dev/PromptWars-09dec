@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -166,14 +166,14 @@ async def test_index_history_ttl_cache_deduplicates_mcp_calls_while_quotes_stay_
 
     # Live stock quote requests MUST NOT reuse stale TTL cache
     quote_payload = {
-        "updatedAt": datetime.now(timezone.utc).strftime("%d-%b-%Y %H:%M:%S"),
+        "updatedAt": datetime.now(UTC).strftime("%d-%b-%Y %H:%M:%S"),
         "stock": {
             "symbol": "INFY",
             "lastTradedPrice": 1500.0,
             "preClosePrice": 1490.0,
             "change": 10.0,
             "perChange": 0.67,
-            "latestTimestamp": datetime.now(timezone.utc).strftime("%d-%b-%Y %H:%M:%S"),
+            "latestTimestamp": datetime.now(UTC).strftime("%d-%b-%Y %H:%M:%S"),
         },
     }
     mock_quote = AsyncMock(return_value=quote_payload)
@@ -187,6 +187,7 @@ async def test_index_history_ttl_cache_deduplicates_mcp_calls_while_quotes_stay_
 async def test_llm_adapter_cascades_gemini_to_groq_and_groq_to_gemini():
     import httpx
     import respx
+
     from app.agents.llm_adapter import ProviderIndependentLLMAdapter
     from app.agents.schemas import AgentReport
 
@@ -262,8 +263,9 @@ async def test_llm_adapter_cascades_gemini_to_groq_and_groq_to_gemini():
 
 @pytest.mark.asyncio
 async def test_filings_provider_caches_rss_feeds_concurrently():
-    import respx
     import httpx
+    import respx
+
     from app.providers.filings_provider import FilingsProvider
 
     FilingsProvider.clear_cache()
@@ -341,7 +343,7 @@ def test_market_overview_and_evidence_routes_contract():
                 last_price=1500.0,
                 provider="NSE_MCP",
                 data_status="delayed",
-                fetched_at=datetime.now(timezone.utc),
+                fetched_at=datetime.now(UTC),
             )
 
         async def get_indices(self, group="broad"):
@@ -397,7 +399,7 @@ def test_compact_llm_brief_prevents_groq_413_and_invalid_quote_returns_404():
         async def get_quote(self, _db, symbol):
             return MarketQuote(
                 symbol=symbol.upper(),
-                fetched_at=datetime.now(timezone.utc),
+                fetched_at=datetime.now(UTC),
                 provider="NSE_MCP",
                 data_status="unavailable",
                 error_message=f"No quote returned for symbol '{symbol.upper()}'.",
@@ -421,6 +423,7 @@ def test_compact_llm_brief_prevents_groq_413_and_invalid_quote_returns_404():
 async def test_ssrf_redirect_bypass_and_non_pdf_upload_rejected():
     import httpx
     import respx
+
     from app.providers.filings_provider import FilingsProvider
 
     provider = FilingsProvider(Settings())

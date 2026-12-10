@@ -75,8 +75,8 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
         if (data.node) {
           setCompletedNodes((prev) => (prev.includes(data.node) ? prev : [...prev, data.node]));
         }
-      } catch {
-        // ignore parse errors
+      } catch (err) {
+        console.warn("Failed to parse SSE node event payload:", err);
       }
     });
     es.addEventListener("completed", (ev) => {
@@ -85,7 +85,8 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
         const result = JSON.parse((ev as MessageEvent).data) as MultiAgentDebateResult;
         queryClient.setQueryData(["agent-debate", runId], result);
         queryClient.invalidateQueries({ queryKey: ["research-run", runId] });
-      } catch {
+      } catch (err) {
+        console.warn("Failed to parse SSE completed event payload:", err);
         queryClient.invalidateQueries({ queryKey: ["agent-debate", runId] });
       }
       es.close();

@@ -209,6 +209,91 @@ class PortfolioService:
             "updated_at": datetime.now(UTC).isoformat(),
         }
 
+    async def _resolve_live_quote_context(
+        self,
+        db: AsyncSession,
+        sym: str,
+        run_id: uuid.UUID | None,
+    ) -> tuple[float | None, str, dict[str, Any]]:
+        """Fetch live quote & sector for an NSE symbol and build an immutable citation snapshot."""
+        market_svc = MarketService(provider=self.market_provider)
+        detail = await market_svc.get_company_detail(db, sym)
+        quote = detail["quote"] if detail else {}
+        comp_info = detail["company"] if detail else {}
+        live_price_raw = quote.get("last_price") if quote.get("data_status") != "unavailable" else None
+        live_price = float(live_price_raw) if live_price_raw is not None else None
+        sector = comp_info.get("sector") or "Unclassified"
+
+        if sector == "Unclassified":
+            c_res = await db.execute(select(Company).where(Company.symbol == sym))
+            c_row = c_res.scalar_one_or_none()
+            if c_row and c_row.sector:
+                sector = c_row.sector
+
+        quote_citation = {
+            "document_title": f"{sym} Live NSE Market Quote Snapshot",
+            "document_url": "https://mcp.nseindia.in/cmmkt/mcp",
+            "publisher": quote.get("provider", "NSE_MCP"),
+            "passage": (
+                f"{sym} NSE Quote: Last Price ₹{live_price}, Prev Close ₹{quote.get('previous_close')}, "
+                f"Status={quote.get('data_status')}, EventTime={quote.get('event_timestamp')}"
+                if live_price
+                else f"Quote unavailable for {sym}: {quote.get('error_message')}"
+            ),
+            "retrieved_at": quote.get("fetched_at"),
+            "run_id": str(run_id) if run_id else None,
+        }
+        return live_price, sector, quote_citation
+
+    async def _apply_approved_order(
+        self,
+        db: AsyncSession,
+        portfolio: Portfolio,
+        positions: list[PortfolioPosition],
+        *,
+        sym: str,
+        sector: str,
+        side: Literal["BUY", "SELL"],
+        validation: RiskValidationResult,
+    ) -> list[PortfolioPosition]:
+        """Apply an approved virtual BUY or SELL order to portfolio cash and holdings."""
+        if side == "BUY":
+            portfolio.cash_balance = round(portfolio.cash_balance - validation.order_value, 2)
+            existing = next((p for p in positions if p.symbol == sym), None)
+            if existing is None:
+                comp_res = await db.execute(select(Company).where(Company.symbol == sym))
+                comp_obj = comp_res.scalar_one_or_none()
+                new_pos = PortfolioPosition(
+                    portfolio_id=portfolio.id,
+                    company_id=comp_obj.id if comp_obj else None,
+                    symbol=sym,
+                    sector=sector,
+                    quantity=validation.quantity,
+                    avg_cost=validation.execution_price,
+                    last_price=validation.execution_price,
+                )
+                db.add(new_pos)
+                positions.append(new_pos)
+                return positions
+
+            total_qty = existing.quantity + validation.quantity
+            total_cost = (existing.quantity * existing.avg_cost) + validation.order_value
+            existing.quantity = total_qty
+            existing.avg_cost = round(total_cost / total_qty, 4)
+            existing.last_price = validation.execution_price
+            existing.sector = sector
+            return positions
+
+        existing = next((p for p in positions if p.symbol == sym), None)
+        if existing is not None:
+            portfolio.cash_balance = round(portfolio.cash_balance + validation.order_value, 2)
+            existing.quantity -= validation.quantity
+            existing.last_price = validation.execution_price
+            if existing.quantity <= 0:
+                await db.delete(existing)
+                return [p for p in positions if p.symbol != sym]
+        return positions
+
     async def propose_allocation(
         self,
         db: AsyncSession,
@@ -225,21 +310,7 @@ class PortfolioService:
         positions = await self._load_positions(db, portfolio.id)
         await self._refresh_positions_mtm(db, portfolio, positions)
 
-        # Resolve live quote & sector dynamically (never hardcoded)
-        market_svc = MarketService(provider=self.market_provider)
-        detail = await market_svc.get_company_detail(db, sym)
-        quote = detail["quote"] if detail else {}
-        comp_info = detail["company"] if detail else {}
-        live_price = quote.get("last_price") if quote.get("data_status") != "unavailable" else None
-        sector = comp_info.get("sector") or "Unclassified"
-
-        if sector == "Unclassified":
-            # Check companies table just in case
-            c_res = await db.execute(select(Company).where(Company.symbol == sym))
-            c_row = c_res.scalar_one_or_none()
-            if c_row and c_row.sector:
-                sector = c_row.sector
-
+        live_price, sector, quote_citation = await self._resolve_live_quote_context(db, sym, run_id)
         snapshot = self._build_snapshot(portfolio, positions)
         rules = RiskRules.model_validate(portfolio.risk_rules_json or {})
 
@@ -249,26 +320,11 @@ class PortfolioService:
             symbol=sym,
             sector=sector,
             side=side,
-            execution_price=float(live_price) if live_price else None,
+            execution_price=live_price,
             allocation_pct=allocation_pct,
             requested_quantity=quantity,
         )
 
-        quote_citation = {
-            "document_title": f"{sym} Live NSE Market Quote Snapshot",
-            "document_url": "https://mcp.nseindia.in/cmmkt/mcp",
-            "publisher": quote.get("provider", "NSE_MCP"),
-            "passage": (
-                f"{sym} NSE Quote: Last Price ₹{live_price}, Prev Close ₹{quote.get('previous_close')}, "
-                f"Status={quote.get('data_status')}, EventTime={quote.get('event_timestamp')}"
-                if live_price
-                else f"Quote unavailable for {sym}: {quote.get('error_message')}"
-            ),
-            "retrieved_at": quote.get("fetched_at"),
-            "run_id": str(run_id) if run_id else None,
-        }
-
-        # Record transaction (APPROVED or REJECTED)
         tx = PaperTransaction(
             portfolio_id=portfolio.id,
             run_id=run_id,
@@ -287,40 +343,9 @@ class PortfolioService:
         db.add(tx)
 
         if validation.approved:
-            if side == "BUY":
-                portfolio.cash_balance = round(portfolio.cash_balance - validation.order_value, 2)
-                existing = next((p for p in positions if p.symbol == sym), None)
-                if existing is None:
-                    comp_res = await db.execute(select(Company).where(Company.symbol == sym))
-                    comp_obj = comp_res.scalar_one_or_none()
-                    new_pos = PortfolioPosition(
-                        portfolio_id=portfolio.id,
-                        company_id=comp_obj.id if comp_obj else None,
-                        symbol=sym,
-                        sector=sector,
-                        quantity=validation.quantity,
-                        avg_cost=validation.execution_price,
-                        last_price=validation.execution_price,
-                    )
-                    db.add(new_pos)
-                    positions.append(new_pos)
-                else:
-                    total_qty = existing.quantity + validation.quantity
-                    total_cost = (existing.quantity * existing.avg_cost) + validation.order_value
-                    existing.quantity = total_qty
-                    existing.avg_cost = round(total_cost / total_qty, 4)
-                    existing.last_price = validation.execution_price
-                    existing.sector = sector
-            else:
-                # SELL
-                existing = next((p for p in positions if p.symbol == sym), None)
-                if existing is not None:
-                    portfolio.cash_balance = round(portfolio.cash_balance + validation.order_value, 2)
-                    existing.quantity -= validation.quantity
-                    existing.last_price = validation.execution_price
-                    if existing.quantity <= 0:
-                        await db.delete(existing)
-                        positions = [p for p in positions if p.symbol != sym]
+            positions = await self._apply_approved_order(
+                db, portfolio, positions, sym=sym, sector=sector, side=side, validation=validation
+            )
 
         post_snap = self._build_snapshot(portfolio, positions)
         tx.post_trade_snapshot_json = {

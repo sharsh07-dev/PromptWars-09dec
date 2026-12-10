@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from app.providers.base import HistoricalCandle
 from app.services.freshness import (
@@ -11,7 +11,7 @@ from app.services.freshness import (
 def test_parse_nse_timestamp_variants():
     dt_ist = parse_nse_timestamp("2026-12-09 15:25:00")
     assert dt_ist is not None
-    assert dt_ist.tzinfo == timezone.utc
+    assert dt_ist.tzinfo == UTC
     assert dt_ist.hour == 9 and dt_ist.minute == 55
 
     dt_iso = parse_nse_timestamp("2026-12-09T13:43:26.988908127Z")
@@ -21,8 +21,8 @@ def test_parse_nse_timestamp_variants():
 
 def test_evaluate_quote_freshness_marks_stale_during_market_hours():
     # 10:30 IST = 05:00 UTC (market open on Wednesday 2026-12-09)
-    fetched_at = datetime(2026, 12, 9, 5, 30, tzinfo=timezone.utc)
-    stale_ts = datetime(2026, 12, 9, 4, 45, tzinfo=timezone.utc)  # 45 mins old
+    fetched_at = datetime(2026, 12, 9, 5, 30, tzinfo=UTC)
+    stale_ts = datetime(2026, 12, 9, 4, 45, tzinfo=UTC)  # 45 mins old
     delay, status, label = evaluate_quote_freshness(
         event_timestamp=stale_ts,
         provider_updated_at=stale_ts,
@@ -35,8 +35,8 @@ def test_evaluate_quote_freshness_marks_stale_during_market_hours():
 
 
 def test_evaluate_quote_freshness_available_within_window():
-    fetched_at = datetime(2026, 12, 9, 5, 30, tzinfo=timezone.utc)
-    fresh_ts = datetime(2026, 12, 9, 5, 29, 30, tzinfo=timezone.utc)
+    fetched_at = datetime(2026, 12, 9, 5, 30, tzinfo=UTC)
+    fresh_ts = datetime(2026, 12, 9, 5, 29, 30, tzinfo=UTC)
     delay, status, label = evaluate_quote_freshness(
         event_timestamp=fresh_ts,
         provider_updated_at=fresh_ts,

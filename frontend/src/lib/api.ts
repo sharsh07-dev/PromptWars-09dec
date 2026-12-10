@@ -4,7 +4,6 @@ import type {
   HealthResponse,
   HistoricalSeries,
   MarketOverviewResponse,
-  MarketQuote,
 } from "../types/market";
 import type {
   EvidenceItem,
@@ -67,12 +66,6 @@ export function searchCompanies(query: string): Promise<CompanySearchResult[]> {
 export function getCompanyDetail(symbol: string): Promise<CompanyDetailResponse> {
   return fetchJson<CompanyDetailResponse>(
     `/api/v1/companies/${encodeURIComponent(symbol)}`
-  );
-}
-
-export function getMarketQuote(symbol: string): Promise<MarketQuote> {
-  return fetchJson<MarketQuote>(
-    `/api/v1/market/quote/${encodeURIComponent(symbol)}`
   );
 }
 

@@ -52,7 +52,7 @@ jobs:
           PY
       - name: Run Ruff lint & Mypy static typecheck
         run: |
-          ruff check app
+          ruff check app tests
           mypy app
       - name: Run pytest suite with coverage gate (>=90%)
         run: pytest -v

@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -15,7 +15,7 @@ from app.services.rumour_verifier import RumourVerifier
 
 
 def test_rumour_verifier_blocks_allowlisted_url_bypass_and_syndication():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # 1. Supplying an allowlisted URL without verified fetch/content MUST NOT classify as Verified
     bypass_attempt = RumourVerifier.verify(
         symbol="TITAN",

@@ -256,7 +256,6 @@ async def test_llm_adapter_retries_on_malformed_json():
 
 def test_phase3_debate_api_and_sse_endpoints():
     run_id = str(uuid.uuid4())
-    brief = _sample_brief()
     fake_result = MultiAgentDebateResult(
         run_id=run_id,
         symbol="INFY",

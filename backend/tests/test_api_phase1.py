@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,7 +39,7 @@ class FakeProvider(MarketDataProvider):
         return CompanyProfile(symbol=symbol.upper(), name="Infosys Limited", sector="Technology")
 
     async def get_quote(self, symbol: str) -> MarketQuote:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if symbol.upper() == "NOPE":
             return MarketQuote(symbol="NOPE", fetched_at=now, data_status="unavailable", error_message="Not found")
         return MarketQuote(
@@ -55,7 +55,7 @@ class FakeProvider(MarketDataProvider):
         )
 
     async def get_history(self, symbol: str, months: int = 6, end_date: str = "") -> HistoricalSeries:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return HistoricalSeries(
             symbol=symbol.upper(),
             from_date=date(2026, 12, 8),
@@ -69,7 +69,7 @@ class FakeProvider(MarketDataProvider):
         )
 
     async def get_index_data(self, index_name: str = "NIFTY 50") -> IndexQuote | None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return IndexQuote(index_name=index_name, last=25963.35, change=28.0, percent_change=0.11, fetched_at=now)
 
     async def get_corporate_actions(self, symbol: str) -> list[CorporateAction]:
@@ -84,7 +84,7 @@ class FakeProvider(MarketDataProvider):
             unchanged=134,
             ad_ratio=0.8,
             total_volume=5177217258,
-            fetched_at=datetime.now(timezone.utc),
+            fetched_at=datetime.now(UTC),
         )
 
 

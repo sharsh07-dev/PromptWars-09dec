@@ -5,35 +5,54 @@ const WATCHLIST_KEY = "signaldesk_watchlist";
 const OFFLINE_RUNS_KEY = "signaldesk_offline_runs";
 const READING_MODE_KEY = "signaldesk_reading_mode";
 
-function loadWatchlist(): string[] {
+function safeReadStorage(key: string): string | null {
   try {
-    const raw = localStorage.getItem(WATCHLIST_KEY);
-    if (!raw) return [];
+    return localStorage.getItem(key);
+  } catch (err) {
+    console.warn(`Unable to read localStorage key '${key}':`, err);
+    return null;
+  }
+}
+
+function safeWriteStorage(key: string, value: string | null): void {
+  try {
+    if (value === null) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, value);
+    }
+  } catch (err) {
+    console.warn(`Unable to persist localStorage key '${key}':`, err);
+  }
+}
+
+function loadWatchlist(): string[] {
+  const raw = safeReadStorage(WATCHLIST_KEY);
+  if (!raw) return [];
+  try {
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((s) => typeof s === "string") : [];
-  } catch {
+  } catch (err) {
+    console.warn("Corrupted watchlist JSON in localStorage; resetting:", err);
     return [];
   }
 }
 
 function loadOfflineRuns(): Record<string, ResearchRunDetail> {
+  const raw = safeReadStorage(OFFLINE_RUNS_KEY);
+  if (!raw) return {};
   try {
-    const raw = localStorage.getItem(OFFLINE_RUNS_KEY);
-    if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
+  } catch (err) {
+    console.warn("Corrupted offline runs JSON in localStorage; resetting:", err);
     return {};
   }
 }
 
 function loadReadingMode(): "beginner" | "research" {
-  try {
-    const v = localStorage.getItem(READING_MODE_KEY);
-    return v === "beginner" ? "beginner" : "research";
-  } catch {
-    return "research";
-  }
+  const v = safeReadStorage(READING_MODE_KEY);
+  return v === "beginner" ? "beginner" : "research";
 }
 
 export type ActiveTab =
@@ -84,11 +103,7 @@ export const useAppStore = create<AppState>((set) => ({
   setActiveTab: (tab) => set({ activeTab: tab }),
   setActiveRunId: (runId) => set({ activeRunId: runId }),
   setReadingMode: (mode) => {
-    try {
-      localStorage.setItem(READING_MODE_KEY, mode);
-    } catch {
-      // ignore
-    }
+    safeWriteStorage(READING_MODE_KEY, mode);
     set({ readingMode: mode });
   },
   cacheOfflineRun: (run) =>
@@ -99,19 +114,11 @@ export const useAppStore = create<AppState>((set) => ({
       if (keys.length > 10) {
         delete next[keys[0]];
       }
-      try {
-        localStorage.setItem(OFFLINE_RUNS_KEY, JSON.stringify(next));
-      } catch {
-        // ignore quota
-      }
+      safeWriteStorage(OFFLINE_RUNS_KEY, JSON.stringify(next));
       return { offlineRuns: next };
     }),
   clearOfflineRuns: () => {
-    try {
-      localStorage.removeItem(OFFLINE_RUNS_KEY);
-    } catch {
-      // ignore
-    }
+    safeWriteStorage(OFFLINE_RUNS_KEY, null);
     set({ offlineRuns: {} });
   },
   inspectEvidence: (evidenceCode) =>
@@ -123,11 +130,7 @@ export const useAppStore = create<AppState>((set) => ({
       const next = exists
         ? state.watchlist.filter((s) => s !== sym)
         : [sym, ...state.watchlist].slice(0, 20);
-      try {
-        localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage failures
-      }
+      safeWriteStorage(WATCHLIST_KEY, JSON.stringify(next));
       return { watchlist: next };
     }),
 }));

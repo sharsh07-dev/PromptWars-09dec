@@ -1,5 +1,5 @@
-from datetime import date, datetime, timedelta, timezone
 import math
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -170,7 +170,7 @@ async def test_evaluate_matured_forecasts_resolves_outcomes_accurately():
                         volume=100000,
                     )
                 ],
-                fetched_at=datetime.now(timezone.utc),
+                fetched_at=datetime.now(UTC),
             )
 
     class FakeSession:

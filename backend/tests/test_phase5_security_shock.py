@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pymupdf
 from fastapi.testclient import TestClient
@@ -47,7 +47,7 @@ def test_security_guard_ssrf_url_validation():
 
 
 def test_rumour_verifier_classifies_fake_contradicted_poisoned_and_corroborated():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # 1. Poisoned
     p_res = RumourVerifier.verify(
         symbol="INFY",

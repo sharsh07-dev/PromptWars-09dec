@@ -607,6 +607,44 @@ test("durable PostgreSQL persistence survives cold-start pool restarts, concurre
     assert.equal(dbRlBlocked.read().statusCode, 429);
     await resetRl("10.77.77.7");
 
+    // 8. HTTP 405 Method Not Allowed with Allow header on matched routes + malformed method
+    const badMethodExact = mockReqRes({ method: "DELETE", url: "/health" });
+    await handler(badMethodExact.req, badMethodExact.res);
+    assert.equal(badMethodExact.read().statusCode, 405);
+    assert.equal(badMethodExact.read().headers.allow, "GET, OPTIONS");
+
+    const badMethodParam = mockReqRes({ method: "DELETE", url: `/api/v1/research/runs/${runId}` });
+    await handler(badMethodParam.req, badMethodParam.res);
+    assert.equal(badMethodParam.read().statusCode, 405);
+    assert.equal(badMethodParam.read().headers.allow, "GET, OPTIONS");
+
+    // Verify structured error logger helper directly without polluting normal warn quietness
+    const { logError, logWarn } = await import("../_lib/logger.mjs");
+    const origConsoleErr = console.error;
+    const origConsoleWarn = console.warn;
+    const origDebug = process.env.SIGNALDESK_DEBUG_LOGS;
+    const captured = [];
+    const capturedWarn = [];
+    console.error = (line) => captured.push(line);
+    console.warn = (line) => capturedWarn.push(line);
+    process.env.SIGNALDESK_DEBUG_LOGS = "1";
+    try {
+      logError("test_structured_error", new Error("boom"), { route: "/test" });
+      logError("test_string_error", "plain message");
+      logWarn("test_structured_warn", new Error("soft issue"), { step: "fallback" });
+    } finally {
+      console.error = origConsoleErr;
+      console.warn = origConsoleWarn;
+      if (origDebug === undefined) delete process.env.SIGNALDESK_DEBUG_LOGS;
+      else process.env.SIGNALDESK_DEBUG_LOGS = origDebug;
+    }
+    assert.equal(captured.length, 2);
+    assert.equal(JSON.parse(captured[0]).event, "test_structured_error");
+    assert.equal(JSON.parse(captured[0]).error, "boom");
+    assert.equal(JSON.parse(captured[1]).error, "plain message");
+    assert.equal(capturedWarn.length, 1);
+    assert.equal(JSON.parse(capturedWarn[0]).level, "warn");
+
     await resetRl("10.9.8.7");
   } finally {
     globalThis.fetch = prevFetch;

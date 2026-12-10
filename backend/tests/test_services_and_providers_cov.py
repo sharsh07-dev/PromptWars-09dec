@@ -1,7 +1,7 @@
 import json
 import math
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -136,7 +136,7 @@ class _StubMarketProvider(MarketDataProvider):
         )
 
     async def get_quote(self, symbol: str) -> MarketQuote:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return MarketQuote(
             symbol=symbol.strip().upper(),
             exchange="NSE",
@@ -160,7 +160,7 @@ class _StubMarketProvider(MarketDataProvider):
         )
 
     async def get_history(self, symbol: str, months: int = 6, end_date: str = "") -> HistoricalSeries:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         subset = self.candles[-min(len(self.candles), months * 22) :]
         return HistoricalSeries(
             symbol=symbol.strip().upper(),
@@ -179,7 +179,7 @@ class _StubMarketProvider(MarketDataProvider):
         return self.index_rows
 
     async def get_index_data(self, index_name: str = "NIFTY 50") -> IndexQuote | None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return IndexQuote(
             index_name=index_name,
             group="broad",
@@ -207,7 +207,7 @@ class _StubMarketProvider(MarketDataProvider):
             unchanged=80,
             ad_ratio=1.73,
             total_volume=350_000_000,
-            fetched_at=datetime.now(timezone.utc),
+            fetched_at=datetime.now(UTC),
             data_status="available",
         )
 
@@ -215,7 +215,7 @@ class _StubMarketProvider(MarketDataProvider):
         return (
             [MarketMover(symbol="INFY", ltp=1520.0, percent_change=1.25)],
             [MarketMover(symbol="TATASTEEL", ltp=142.0, percent_change=-0.85)],
-            datetime.now(timezone.utc),
+            datetime.now(UTC),
         )
 
 
@@ -224,7 +224,7 @@ class _StubFilingsProvider:
         self.settings = Settings()
 
     async def fetch_fundamentals(self, symbol: str) -> FundamentalsPackage:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return FundamentalsPackage(
             symbol=symbol.upper(),
             yf_ticker=f"{symbol.upper()}.NS",
@@ -263,7 +263,7 @@ class _StubFilingsProvider:
     async def fetch_nse_filings(
         self, symbol: str, company_name: str | None = None, max_filings: int = 3
     ) -> tuple[list[FilingDocumentRecord], str]:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return (
             [
                 FilingDocumentRecord(
@@ -294,7 +294,7 @@ class _StubFilingsProvider:
         return [], "not_us_listed"
 
     async def fetch_regulatory_press_releases(self) -> tuple[list[FilingDocumentRecord], dict[str, str]]:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return (
             [
                 FilingDocumentRecord(
@@ -331,7 +331,7 @@ class _StubFilingsProvider:
 
 class _StubNewsProvider:
     async def discover_company_news(self, symbol: str, company_name: str | None = None) -> NewsDiscoveryResult:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return NewsDiscoveryResult(
             symbol=symbol.upper(),
             query_terms=[symbol.upper()],
@@ -385,8 +385,8 @@ async def test_nse_mcp_provider_end_to_end_respx():
                 200,
                 json=_mcp_envelope(
                     {
-                        "updatedAt": datetime.now(timezone.utc).isoformat(),
-                        "nseTimestamp": datetime.now(timezone.utc).isoformat(),
+                        "updatedAt": datetime.now(UTC).isoformat(),
+                        "nseTimestamp": datetime.now(UTC).isoformat(),
                         "stock": {"lastPrice": 1520.0, "previousClose": 1500.0, "pChange": 1.33, "series": "EQ"},
                     }
                 ),
@@ -409,12 +409,12 @@ async def test_nse_mcp_provider_end_to_end_respx():
         if name == "cm_get_index_quote":
             return httpx.Response(
                 200,
-                json=_mcp_envelope({"index": {"index": "NIFTY 50", "last": 25950.0, "percChange": 0.4}, "updatedAt": datetime.now(timezone.utc).isoformat()}),
+                json=_mcp_envelope({"index": {"index": "NIFTY 50", "last": 25950.0, "percChange": 0.4}, "updatedAt": datetime.now(UTC).isoformat()}),
             )
         if name == "cm_get_live_indices":
             return httpx.Response(
                 200,
-                json=_mcp_envelope({"indices": {"broad": [{"indexName": "NIFTY 50", "last": 25950.0}]}, "updatedAt": datetime.now(timezone.utc).isoformat()}),
+                json=_mcp_envelope({"indices": {"broad": [{"indexName": "NIFTY 50", "last": 25950.0}]}, "updatedAt": datetime.now(UTC).isoformat()}),
             )
         if name == "get_corporate_actions":
             return httpx.Response(200, json=_mcp_envelope({"actions": [{"exDate": "2026-10-15", "actionType": "DIVIDEND", "purpose": "Interim"}]}))

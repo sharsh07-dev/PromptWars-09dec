@@ -1,7 +1,7 @@
 [project]
 name = "signaldesk-backend"
 version = "0.1.0"
-description = "SignalDesk — Autonomous AI Equity Research Desk backend (Phase 1: Data Foundation)"
+description = "SignalDesk — Autonomous AI Equity Research Desk backend"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115.0",

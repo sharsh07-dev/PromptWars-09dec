@@ -1,7 +1,6 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pymupdf
-import pytest
 
 from app.providers.filings_provider import FilingsProvider, _extract_pdf_chunks
 from app.providers.news_provider import NewsArticleRecord
@@ -21,7 +20,7 @@ from app.services.sentiment import (
 
 
 def _sample_evidence() -> dict[str, EvidenceRecordDTO]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "EV_001": EvidenceRecordDTO(
             evidence_code="EV_001",
@@ -149,7 +148,7 @@ def test_sentiment_analyzer_scores_drivers_negations_and_conflicts():
     assert any(d.startswith("negated:fraud") for d in drivers)
     assert score_negated > 0
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     articles = [
         NewsArticleRecord(
             title="Infosys wins record deal and beats guidance",
