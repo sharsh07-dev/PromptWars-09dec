@@ -86,7 +86,10 @@ class FinancialGuardrailService:
     ) -> GuardrailEvaluationResult:
         """Screen prompts for guaranteed returns, real brokerage orders, or personalised advice."""
         text = (prompt or "").strip()
-        sym_tag = f" for {symbol.strip().upper()}" if symbol else ""
+        clean_sym = symbol.strip().upper() if symbol else ""
+        sym_tag = (
+            f" ({clean_sym})" if (clean_sym and lang in {"hi", "mr"}) else (f" for {clean_sym}" if clean_sym else "")
+        )
         loc = _LOCALIZED_MESSAGES.get(lang)
         disclosures = loc["disclosures"] if loc else cls.DISCLOSURES
 
