@@ -25,6 +25,28 @@ const EXPECTED_TABS = [
 ];
 
 async function startLocalApiServer() {
+  if (process.env.SMOKE_OFFLINE_PROVIDERS === "1") {
+    const origFetch = globalThis.fetch;
+    const mcp = (data) =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ text: JSON.stringify(data) }] } }), { status: 200 });
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.startsWith("http://127.0.0.1") || s.startsWith("http://localhost")) return origFetch(url, init);
+      if (s.includes("query1.finance.yahoo.com")) return new Response(JSON.stringify({ quotes: [], quoteSummary: { result: [] } }), { status: 200 });
+      if (s.includes("news.google.com") || s.includes("yahoo.com") || s.includes("nseindia.com") || s.includes("rbi.org.in")) {
+        return new Response("<rss><channel></channel></rss>", { status: 200 });
+      }
+      const rpc = init?.body ? JSON.parse(String(init.body)) : {};
+      const tool = rpc.params?.name;
+      if (tool === "cm_get_live_indices") return mcp({ indices: { broad: [{ indexName: "NIFTY 50", last: 24500, previousClose: 24400, change: 100, percChange: 0.41 }] } });
+      if (tool === "get_market_breadth") return mcp({ date: "2026-12-10", total_stocks: 2000, advances: 1200, declines: 700, unchanged: 100 });
+      if (tool === "cm_get_live_gainers" || tool === "cm_get_live_losers") return mcp({ data: { NIFTY: { data: [] } } });
+      if (tool === "search_symbols") return mcp({ results: [{ symbol: "INFY", last_close: 1227.7, pct_change: 1.2, last_date: "2026-12-10" }] });
+      if (tool === "cm_get_stock_quote") return mcp({ updatedAt: "10-Dec-2026 10:00:00", stock: { symbol: rpc.params.arguments.symbol, series: "EQ", lastTradedPrice: 1227.7, preClosePrice: 1215, change: 12.7, perChange: 1.05, volume: 1000000 } });
+      if (tool === "cm_get_index_quote") return mcp({ index: { indexName: "NIFTY 50", last: 24500 } });
+      return mcp({});
+    };
+  }
   const server = http.createServer((req, res) => {
     handler(req, res).catch((err) => {
       console.error("Local API smoke bridge error:", err);
@@ -76,6 +98,7 @@ async function main() {
     const systemChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
     browser = await chromium.launch({
       headless: true,
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
       ...(existsSync(systemChrome) ? { executablePath: systemChrome } : {}),
     });
 

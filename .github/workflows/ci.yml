@@ -134,6 +134,8 @@ jobs:
       - name: Build production bundle
         run: cd frontend && npm run build
       - name: Install Playwright Chromium & run Chrome E2E smoke suite
+        env:
+          SMOKE_OFFLINE_PROVIDERS: "1"
         run: |
           cd frontend
           npx playwright install chromium --with-deps
