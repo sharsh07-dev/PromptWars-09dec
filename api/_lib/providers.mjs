@@ -28,3 +28,4 @@ export {
 } from "./providers/marketProvider.mjs";
 export { discoverNews } from "./providers/newsProvider.mjs";
 export { fetchFilingsAndSec, fetchFundamentals, fetchRbiPressReleases } from "./providers/filingsProvider.mjs";
+export { extractTextFromPdfBuffer } from "./providers/normalizers.mjs";

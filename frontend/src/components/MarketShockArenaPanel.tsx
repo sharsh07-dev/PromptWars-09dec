@@ -62,7 +62,7 @@ const CLASS_STYLE: Record<ShockClassification, string> = {
 export function MarketShockArenaPanel() {
   const queryClient = useQueryClient();
   const selectedSymbol = useAppStore((s) => s.selectedSymbol);
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const [symbol, setSymbol] = useState(selectedSymbol ?? "INFY");
   const [shockType, setShockType] = useState<ShockType>("fake_shock");
   const [title, setTitle] = useState(PRESETS[1].title);
@@ -349,6 +349,11 @@ export function MarketShockArenaPanel() {
 
             <div className="min-w-0 rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 space-y-2 break-words">
               <h4 className="font-extrabold text-[#111111]">{t("shock.impactTitle")}</h4>
+              {language !== "en" && displayedShock.agent_response.localized_summary?.[language] && (
+                <p className="rounded-lg border border-[#849C28]/50 bg-[#C4EB2B]/20 px-2.5 py-1.5 font-semibold text-[#111111]">
+                  {displayedShock.agent_response.localized_summary[language]}
+                </p>
+              )}
               <p className="text-[#111111] font-bold">{displayedShock.agent_response.judge_decision}</p>
               <p className="text-[#5D6E1E]">
                 <strong>{t("debate.bullLabel")}</strong> {displayedShock.agent_response.bull_reaction}

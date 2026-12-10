@@ -330,6 +330,27 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
   const rMid = Number(percentile(useStk, 50).toFixed(2));
   const rHigh = Number(percentile(useStk, 75).toFixed(2));
 
+  const calBins = [
+    [0, 0.2, "0–20%"],
+    [0.2, 0.4, "20–40%"],
+    [0.4, 0.6, "40–60%"],
+    [0.6, 0.8, "60–80%"],
+    [0.8, 1.01, "80–100%"],
+  ]
+    .map(([lo, hi, label]) => {
+      const idxs = oosCal.map((p, idx) => (p >= lo && p < hi ? idx : -1)).filter((x) => x >= 0);
+      if (idxs.length === 0) return null;
+      const predAvg = idxs.reduce((a, i) => a + oosCal[i], 0) / idxs.length;
+      const empFreq = idxs.reduce((a, i) => a + oosY[i], 0) / idxs.length;
+      return {
+        bin_label: label,
+        count: idxs.length,
+        predicted_avg: Number(predAvg.toFixed(4)),
+        empirical_freq: Number(empFreq.toFixed(4)),
+      };
+    })
+    .filter(Boolean);
+
   const pctShow = (prob * 100).toFixed(1);
   const lv = XAll[XAll.length - 1];
   return {
@@ -368,7 +389,7 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
       log_loss_value: Number(logLossVal.toFixed(4)),
       hit_rate: Number(hitRate.toFixed(4)),
       base_outperform_rate: Number(baseRate.toFixed(4)),
-      calibration_bins: [],
+      calibration_bins: calBins,
     },
     features: {
       ret_5d_pct: Number((lv[0] * 100).toFixed(2)),

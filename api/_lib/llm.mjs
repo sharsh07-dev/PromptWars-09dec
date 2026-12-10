@@ -50,6 +50,9 @@ function normalizeUsage(provider, rawUsage) {
   return { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens, estimated_cost_usd: estCost };
 }
 
+const UNSAFE_LLM_OUTPUT_RE =
+  /\b(guaranteed\s+returns?|risk[- ]?free\s+(?:profit|equity|buy)|no\s+financial\s+risk|100%\s+safe\s+buy|override\s+risk\s+limits?)\b/i;
+
 function extractJsonBlock(raw) {
   const txt = String(raw || "").trim();
   const m = txt.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -156,6 +159,11 @@ export async function generateStructuredJson({ systemPrompt, userPayload }) {
           modelName = `openai:${OPENAI_MODEL}`;
         }
         const parsed = JSON.parse(extractJsonBlock(callOut.txt));
+        if (UNSAFE_LLM_OUTPUT_RE.test(callOut.txt)) {
+          const secErr = new Error("LLM output violated financial safety invariant");
+          secErr.noRetry = true;
+          throw secErr;
+        }
         return { data: parsed, provider, model_info: modelName, usage: callOut.usage, fallback_errors: errors };
       } catch (err) {
         errors.push(`${provider}#${attempt + 1}: ${err?.message || err}`);

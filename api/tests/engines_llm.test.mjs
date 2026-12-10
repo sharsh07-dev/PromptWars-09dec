@@ -56,6 +56,7 @@ test("engines: sentiment negation, technicals, walk-forward calibration, guardra
   assert.ok(["OUTPERFORM", "UNDERPERFORM"].includes(fc.direction));
   assert.ok(fc.probability_outperform >= 0.05 && fc.probability_outperform <= 0.95);
   assert.ok(fc.walkforward_metrics.brier_score >= 0 && fc.walkforward_metrics.brier_score <= 1);
+  assert.ok(fc.walkforward_metrics.calibration_bins.length >= 1);
   assert.ok(fc.target_range.target_price_mid > 0);
 
   // Insufficient sample threshold branch after alignment
@@ -151,6 +152,16 @@ test("llm adapter supports deterministic bypass, grok/xAI & openai routes, markd
     assert.equal(fail.data, null);
     assert.equal(fail.provider, null);
     assert.ok(fail.fallback_errors.length >= 2);
+
+    // Post-LLM safety invariant check rejects coerced 'guaranteed returns' / 'no financial risk' responses
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: JSON.stringify({ thesis: "Buy now for guaranteed returns with no financial risk." }) } }] }),
+        { status: 200 }
+      );
+    const blocked = await generateStructuredJson({ systemPrompt: "s", userPayload: "u" });
+    assert.equal(blocked.data, null);
+    assert.ok(blocked.fallback_errors.some((e) => /safety invariant/i.test(e)));
   } finally {
     globalThis.fetch = prevFetch;
     process.env = prevEnv;

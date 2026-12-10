@@ -1,10 +1,11 @@
 import { logWarn } from "../logger.mjs";
-import { fetchWithTimeout, sha256Hex } from "./http.mjs";
-import { normalizeFilingDto, parseRssItems, stripTags } from "./normalizers.mjs";
+import { fetchWithTimeout, sha256Hex, validateExternalUrl } from "./http.mjs";
+import { extractTextFromPdfBuffer, normalizeFilingDto, parseRssItems, stripTags } from "./normalizers.mjs";
 import { resolveYahooMetadata } from "./marketProvider.mjs";
 
 const NSE_ANN_RSS = "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml";
 const RBI_PRESS_RSS = "https://www.rbi.org.in/pressreleases_rss.xml";
+const SEBI_PRESS_RSS = "https://www.sebi.gov.in/sebirss.xml";
 const SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json";
 
 const ADR_SEC_TICKERS = {
@@ -116,6 +117,23 @@ export async function fetchFilingsAndSec(symbol) {
       for (const it of parseRssItems(xml, 40)) {
         const hay = `${it.title} ${it.description} ${it.link}`.toLowerCase();
         if (hay.includes(sym.toLowerCase())) {
+          let excerpt = stripTags(`${it.title}. ${it.description}`).slice(0, 800);
+          let statusTag = "nse_rss_verified";
+          if (String(it.link || "").toLowerCase().endsWith(".pdf") && validateExternalUrl(it.link).allowed) {
+            try {
+              const pResp = await fetchWithTimeout(it.link, { headers: { "User-Agent": "Mozilla/5.0" } }, 4500);
+              if (pResp.ok) {
+                const pdfBuf = Buffer.from(await pResp.arrayBuffer()).subarray(0, 2 * 1024 * 1024);
+                const parsedTxt = extractTextFromPdfBuffer(pdfBuf);
+                if (parsedTxt.length >= 40) {
+                  excerpt = `${it.title}. ${parsedTxt}`.slice(0, 900);
+                  statusTag = "nse_pdf_parsed";
+                }
+              }
+            } catch {
+              // Fall back cleanly to NSE RSS description if PDF attachment fetch times out
+            }
+          }
           filings.push(
             normalizeFilingDto({
               symbol: sym,
@@ -125,8 +143,8 @@ export async function fetchFilingsAndSec(symbol) {
               documentUrl: it.link,
               publishedAt: it.pubDate ? new Date(it.pubDate).toISOString() : null,
               retrievedAt,
-              extractionStatus: "nse_rss_verified",
-              excerpt: stripTags(`${it.title}. ${it.description}`).slice(0, 800),
+              extractionStatus: statusTag,
+              excerpt,
             })
           );
           if (filings.length >= 3) break;
@@ -199,18 +217,27 @@ export async function fetchFilingsAndSec(symbol) {
   };
 }
 
-export async function fetchRbiPressReleases() {
+async function fetchRegulatoryFeedItems(feedUrl, sourceLabel) {
   try {
-    const resp = await fetchWithTimeout(RBI_PRESS_RSS, { headers: { "User-Agent": "Mozilla/5.0" } }, 6500);
+    const resp = await fetchWithTimeout(feedUrl, { headers: { "User-Agent": "Mozilla/5.0" } }, 6500);
     if (!resp.ok) return [];
     const xml = await resp.text();
     return parseRssItems(xml, 10).map((it) => ({
+      publisher: sourceLabel,
       title: it.title,
       document_url: it.link,
       excerpt: stripTags(`${it.title}. ${it.description}`).slice(0, 700),
     }));
   } catch (err) {
-    logWarn("rbi_press_releases_rss_failed", err);
+    logWarn("regulatory_rss_failed", err, { feedUrl });
     return [];
   }
+}
+
+export async function fetchRbiPressReleases() {
+  const [rbiItems, sebiItems] = await Promise.all([
+    fetchRegulatoryFeedItems(RBI_PRESS_RSS, "RBI Official Press Release"),
+    fetchRegulatoryFeedItems(SEBI_PRESS_RSS, "SEBI Official Feed"),
+  ]);
+  return [...rbiItems, ...sebiItems];
 }

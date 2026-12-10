@@ -38,6 +38,7 @@ export interface MarketShockRecord {
     bear_reaction: string;
     quant_reaction: string;
     judge_decision: string;
+    localized_summary?: { hi?: string; mr?: string };
     forecast_before?: { direction: string; probability_outperform: number | null; headline?: string } | null;
     forecast_after?: { direction: string; probability_outperform: number | null; headline?: string } | null;
   };

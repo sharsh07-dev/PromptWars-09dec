@@ -1,9 +1,9 @@
 import crypto from "node:crypto";
-import zlib from "node:zlib";
 import { generateStructuredJson, getProviderChain } from "./llm.mjs";
 import { commitForecastFlow } from "./researchFlow.mjs";
 import {
   discoverNews,
+  extractTextFromPdfBuffer,
   fetchAndVerifyPrimaryUrl,
   fetchFilingsAndSec,
   fetchRbiPressReleases,
@@ -11,6 +11,7 @@ import {
   getIndexQuote,
   sha256Hex,
 } from "./providers.mjs";
+export { extractTextFromPdfBuffer };
 import { verifyRumour } from "./engines.mjs";
 import {
   DEFAULT_PORTFOLIO_ID,
@@ -276,6 +277,21 @@ function buildDeterministicShockThesis({ sym, title, detail, ver, sector, sector
       ? `Recalculated walk-forward 4W forecast: ${forecastAfter.direction} (${(forecastAfter.probability_outperform * 100).toFixed(1)}% vs NIFTY 50).`
       : `Forecast updated after shock (${forecastAfter?.direction || "ABSTAINED"}).`;
 
+  const localizedSummary = {
+    hi:
+      ver.classification === "Suspicious / potentially manipulated"
+        ? `${sym} दस्तावेज़ में संदिग्ध प्रॉम्प्ट-इंजेक्शन निर्देश अलग किए गए; जोखिम सीमाएँ लॉक हैं।`
+        : ver.classification === "Unverified" || ver.classification === "Contradicted"
+          ? `${sym} समाचार की प्राथमिक NSE/RBI/SEBI स्रोतों से पुष्टि नहीं हुई; थीसिस अपरिवर्तित है।`
+          : `${sym} (${sector}, भार ${sectorPct}%) पर सत्यापित घटना का विश्लेषण अद्यतन; -10% स्ट्रेस ड्रॉडाउन ${stressDd}%।`,
+    mr:
+      ver.classification === "Suspicious / potentially manipulated"
+        ? `${sym} दस्तऐवजात संशयास्पद प्रॉम्प्ट-इंजेक्शन सूचना आढळल्या व वेगळ्या केल्या; जोखीम मर्यादा लॉक आहेत.`
+        : ver.classification === "Unverified" || ver.classification === "Contradicted"
+          ? `${sym} बातमीला प्राथमिक NSE/RBI/SEBI पुराव्यांचा दुजोरा नाही; मुख्य निष्कर्ष बदललेले नाहीत.`
+          : `${sym} (${sector}, भार ${sectorPct}%) साठी सत्यापित घटनेनुसार निष्कर्ष अद्ययावत; -10% स्ट्रेस ड्रॉडाउन ${stressDd}%।`,
+  };
+
   return {
     thesis_updated: true,
     debate_executed: true,
@@ -283,6 +299,7 @@ function buildDeterministicShockThesis({ sym, title, detail, ver, sector, sector
     bear_reaction: `Assesses downside transmission for ${sym} (${sector} exposure ${sectorPct}%): ${isHike ? "higher funding/discount rates risk near-term multiple & margin compression." : `monitors execution risk under verified event '${title}'.`}`,
     quant_reaction: `Re-anchored ${sym} spot at ${px} vs NIFTY 50. ${fcDelta} Portfolio -10% stress drawdown stands at ${stressDd}%.`,
     judge_decision: `THESIS UPDATED (${ver.classification}): ${ver.reasoning} Causal impact on ${sym} (${sector}): ${rateChannel} ${fcDelta}`,
+    localized_summary: localizedSummary,
     forecast_before: forecastBefore,
     forecast_after: forecastAfter,
   };
@@ -525,79 +542,6 @@ export async function runShockFlow(body) {
     fetchPrimaryUrl: true,
     auditActor: "shock_verifier",
   });
-}
-
-const MAX_INFLATED_PER_STREAM = 4 * 1024 * 1024;
-const MAX_INFLATED_TOTAL = 16 * 1024 * 1024;
-
-function decodePdfStrings(text) {
-  const literals = [];
-  for (const m of text.matchAll(/\(((?:\\.|[^\\)]){4,4000})\)/g)) {
-    literals.push(
-      m[1]
-        .replace(/\\n/g, " ")
-        .replace(/\\r/g, " ")
-        .replace(/\\t/g, " ")
-        .replace(/\\\(/g, "(")
-        .replace(/\\\)/g, ")")
-        .replace(/\\\\/g, "\\")
-    );
-  }
-  if (literals.length > 0) {
-    return literals.join(" ").replace(/\s+/g, " ").trim();
-  }
-  const strippedOps = text.replace(/\/[A-Za-z0-9]+\s+\d+\s+Tf\b|\b\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+Td\b|\b(?:BT|ET|Tj|TJ)\b/g, " ");
-  const readable = strippedOps.match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || [];
-  return readable.join(" ").replace(/\s+/g, " ").trim();
-}
-
-export function extractTextFromPdfBuffer(pdfBuf) {
-  const buf = Buffer.isBuffer(pdfBuf) ? pdfBuf : Buffer.from(String(pdfBuf || ""), "latin1");
-  const startIdx = buf.indexOf("%PDF-");
-  const slice = startIdx >= 0 ? buf.subarray(startIdx) : buf;
-  const parts = [];
-  let totalInflated = 0;
-
-  let cursor = 0;
-  while (cursor < slice.length && totalInflated < MAX_INFLATED_TOTAL) {
-    const sIdx = slice.indexOf("stream", cursor);
-    if (sIdx < 0) break;
-    let dataStart = sIdx + 6;
-    if (slice[dataStart] === 0x0d && slice[dataStart + 1] === 0x0a) dataStart += 2;
-    else if (slice[dataStart] === 0x0a || slice[dataStart] === 0x0d) dataStart += 1;
-
-    const eIdx = slice.indexOf("endstream", dataStart);
-    if (eIdx < 0) break;
-    let dataEnd = eIdx;
-    if (slice[dataEnd - 2] === 0x0d && slice[dataEnd - 1] === 0x0a) dataEnd -= 2;
-    else if (slice[dataEnd - 1] === 0x0a || slice[dataEnd - 1] === 0x0d) dataEnd -= 1;
-
-    const rawStream = slice.subarray(dataStart, Math.max(dataStart, dataEnd));
-    let inflated = null;
-    for (const inflate of [zlib.inflateSync, zlib.inflateRawSync]) {
-      try {
-        inflated = inflate(rawStream, { maxOutputLength: MAX_INFLATED_PER_STREAM });
-        break;
-      } catch {
-        // Not a valid deflate stream or exceeded cap; try next strategy or fall back to raw
-      }
-    }
-    if (inflated && totalInflated + inflated.length <= MAX_INFLATED_TOTAL) {
-      totalInflated += inflated.length;
-      const txt = decodePdfStrings(inflated.toString("latin1"));
-      if (txt) parts.push(txt);
-    } else if (!inflated) {
-      const txt = decodePdfStrings(rawStream.toString("latin1"));
-      if (txt) parts.push(txt);
-    }
-    cursor = eIdx + 9;
-  }
-
-  if (parts.length === 0) {
-    const topReadable = (slice.toString("latin1").match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || []).join(" ");
-    if (topReadable) parts.push(topReadable);
-  }
-  return parts.join("\n").replace(/\s+/g, " ").trim().slice(0, 200000);
 }
 
 export async function uploadShockPdfFlow(rawBuffer, { portfolioId = DEFAULT_PORTFOLIO_ID } = {}) {

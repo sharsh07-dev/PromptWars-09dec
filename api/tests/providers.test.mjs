@@ -215,7 +215,13 @@ test("market, news, and filings providers normalize live/mocked payloads and han
       }
       if (s.includes("Online_announcements.xml")) {
         return new Response(
-          `<rss><channel><item><title>INFY - Outcome of Board Meeting</title><link>https://www.nseindia.com/ann/1</link><description>INFY board approved Q3 numbers</description><pubDate>Wed, 09 Dec 2026 11:00:00 GMT</pubDate></item></channel></rss>`,
+          `<rss><channel><item><title>INFY - Outcome of Board Meeting</title><link>https://nsearchives.nseindia.com/corporate/INFY_Q3.pdf</link><description>INFY board approved Q3 numbers</description><pubDate>Wed, 09 Dec 2026 11:00:00 GMT</pubDate></item></channel></rss>`,
+          { status: 200 }
+        );
+      }
+      if (s.includes("INFY_Q3.pdf")) {
+        return new Response(
+          "%PDF-1.4\n1 0 obj<</Length 65>>stream\nBT (Infosys Q3 consolidated revenue grew 8.4% with operating margin 21.4%.) Tj ET\nendstream\n%%EOF",
           { status: 200 }
         );
       }
@@ -241,6 +247,12 @@ test("market, news, and filings providers normalize live/mocked payloads and han
       if (s.includes("pressreleases_rss.xml")) {
         return new Response(
           `<rss><channel><item><title>RBI Monetary Policy Statement</title><link>https://www.rbi.org.in/pr/1</link><description>Repo rate remains unchanged</description></item></channel></rss>`,
+          { status: 200 }
+        );
+      }
+      if (s.includes("sebirss.xml")) {
+        return new Response(
+          `<rss><channel><item><title>SEBI Regulatory Circular on Margin Disclosures</title><link>https://www.sebi.gov.in/cir/1</link><description>SEBI updates disclosure norms</description></item></channel></rss>`,
           { status: 200 }
         );
       }
@@ -308,11 +320,14 @@ test("market, news, and filings providers normalize live/mocked payloads and han
 
     const fils = await fetchFilingsAndSec("INFY");
     assert.equal(fils.filings.length, 2);
+    assert.equal(fils.filings[0].extraction_status, "nse_pdf_parsed");
+    assert.match(fils.filings[0].excerpt, /21\.4%/);
     assert.match(fils.feed_status, /SEC_EDGAR:available/);
 
     const rbi = await fetchRbiPressReleases();
-    assert.equal(rbi.length, 1);
+    assert.equal(rbi.length, 2);
     assert.match(rbi[0].title, /RBI/);
+    assert.match(rbi[1].title, /SEBI/);
 
     // Verify failure resilience paths
     globalThis.fetch = async () => new Response("fail", { status: 503 });
