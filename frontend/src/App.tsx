@@ -200,20 +200,13 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("dashboard")}
-            className="flex items-center gap-2.5 text-left shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
+            className="flex items-center rounded-xl border border-[#5D6E1E]/25 bg-[#FFFFFF] px-2.5 py-1 shadow-xs shrink-0 transition hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
           >
-            <div className="flex h-10 items-center justify-center rounded-xl border border-[#5D6E1E]/25 bg-[#FFFFFF] px-2 py-1 shadow-xs">
-              <img
-                src="/arthiq-logo.png"
-                alt=""
-                aria-hidden="true"
-                className="h-7 w-auto object-contain"
-              />
-            </div>
-            <div>
-              <span className="block text-sm font-extrabold tracking-tight text-[#111111]">{t("brand.name")}</span>
-              <span className="block text-[10px] font-bold text-[#3D4A11]">{t("brand.tagline")}</span>
-            </div>
+            <img
+              src="/arthiq-logo.png"
+              alt={t("brand.name")}
+              className="h-8 w-auto object-contain"
+            />
             <span className="sr-only">{t("brand.returnOverview")}</span>
           </button>
 
