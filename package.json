@@ -1,0 +1,17 @@
+{
+  "name": "signaldesk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SignalDesk Autonomous AI Equity Research Desk & Vercel Serverless API",
+  "scripts": {
+    "migrate": "node migrations/run.mjs",
+    "test:api": "node --test api/tests/*.test.mjs",
+    "test:api:coverage": "npx c8 --all --include='api/**/*.mjs' --exclude='api/tests/**' --check-coverage --lines 95 --functions 100 --branches 65 --reporter=text node --test api/tests/*.test.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "c8": "^10.1.3"
+  }
+}

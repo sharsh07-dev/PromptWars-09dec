@@ -1,14 +1,28 @@
 import crypto from "node:crypto";
-import { discoverNews, fetchAndVerifyPrimaryUrl, fetchFilingsAndSec, fetchRbiPressReleases, getCompanyDetail, getIndexQuote } from "./providers.mjs";
+import {
+  discoverNews,
+  fetchAndVerifyPrimaryUrl,
+  fetchFilingsAndSec,
+  fetchRbiPressReleases,
+  getCompanyDetail,
+  getIndexQuote,
+  sha256Hex,
+} from "./providers.mjs";
 import { verifyRumour } from "./engines.mjs";
-import { loadStore, saveStore } from "./store.mjs";
+import {
+  executePaperTradeRepo,
+  getPortfolioStateRepo,
+  resetPortfolioRepo,
+  saveMarketShockRepo,
+  storeDocumentDurableRepo,
+} from "./store.mjs";
 
 export function buildPortfolioSummary(store, currentNifty = null) {
   const p = store.portfolio;
   const invested = p.positions.reduce((a, pos) => a + pos.quantity * pos.last_price, 0);
   const totalEq = Number((p.cash_balance + invested).toFixed(2));
-  if (totalEq > p.peak_equity) p.peak_equity = totalEq;
-  const ddPct = p.peak_equity > 0 && totalEq < p.peak_equity ? Number((((p.peak_equity - totalEq) / p.peak_equity) * 100).toFixed(2)) : 0;
+  const peakEq = Math.max(Number(p.peak_equity || 0), totalEq);
+  const ddPct = peakEq > 0 && totalEq < peakEq ? Number((((peakEq - totalEq) / peakEq) * 100).toFixed(2)) : 0;
   const pnl = Number((totalEq - p.initial_capital).toFixed(2));
   const pnlPct = p.initial_capital ? Number(((pnl / p.initial_capital) * 100).toFixed(2)) : 0;
   const secMap = new Map();
@@ -30,7 +44,7 @@ export function buildPortfolioSummary(store, currentNifty = null) {
     cash_balance: Number(p.cash_balance.toFixed(2)),
     invested_value: Number(invested.toFixed(2)),
     total_equity: totalEq,
-    peak_equity: Number(p.peak_equity.toFixed(2)),
+    peak_equity: Number(peakEq.toFixed(2)),
     cash_pct: totalEq > 0 ? Number(((p.cash_balance / totalEq) * 100).toFixed(2)) : 100,
     exposure_pct: totalEq > 0 ? Number(((invested / totalEq) * 100).toFixed(2)) : 0,
     total_pnl: pnl,
@@ -61,100 +75,122 @@ export async function proposeAllocationFlow(body) {
   const detail = await getCompanyDetail(sym);
   const px = detail?.quote?.data_status !== "unavailable" ? Number(detail?.quote?.last_price || 0) : 0;
   const sector = detail?.company?.sector || "Unclassified";
-  const store = loadStore();
-  const summaryBefore = buildPortfolioSummary(store);
-  const rules = store.portfolio.risk_rules;
-  const eq = summaryBefore.total_equity;
-  const qty = body.quantity ? Math.floor(Number(body.quantity)) : px > 0 && body.allocation_pct ? Math.floor((eq * (Number(body.allocation_pct) / 100)) / px) : 0;
-  const orderVal = Number((qty * px).toFixed(2));
-  const pos = store.portfolio.positions.find((x) => x.symbol === sym);
-  const checks = [];
-  const rejections = [];
 
-  if (px <= 0 || qty <= 0) {
-    rejections.push(px <= 0 ? "Live market price unavailable." : "Order sizes to 0 shares.");
-  } else if (side === "SELL") {
-    const held = pos?.quantity || 0;
-    const ok = held >= qty;
-    checks.push({ rule: "Holdings Availability", limit: `<= ${held} shares`, observed: `${qty} shares`, passed: ok, detail: "Short selling disabled." });
-    if (!ok) rejections.push(`Insufficient holdings: only ${held} held.`);
-  } else {
-    const ddOk = summaryBefore.drawdown_pct < rules.drawdown_review_threshold_pct;
-    checks.push({ rule: "Drawdown Guard", limit: `< ${rules.drawdown_review_threshold_pct}%`, observed: `${summaryBefore.drawdown_pct}%`, passed: ddOk, detail: "Halts new buys on drawdown breach." });
-    if (!ddOk) rejections.push("Drawdown guard reached.");
-
-    const cashOk = orderVal <= store.portfolio.cash_balance;
-    checks.push({ rule: "Available Cash", limit: `<= ₹${store.portfolio.cash_balance.toFixed(0)}`, observed: `₹${orderVal.toFixed(0)}`, passed: cashOk, detail: "Cannot spend unavailable virtual cash." });
-    if (!cashOk) rejections.push("Insufficient virtual cash.");
-
-    const postCashPct = ((store.portfolio.cash_balance - orderVal) / eq) * 100;
-    const resOk = postCashPct >= rules.min_cash_reserve_pct;
-    checks.push({ rule: "Min Cash Reserve", limit: `>= ${rules.min_cash_reserve_pct}%`, observed: `${postCashPct.toFixed(2)}%`, passed: resOk, detail: "Liquidity buffer enforced." });
-    if (!resOk) rejections.push("Minimum cash reserve breached.");
-
-    const postStockPct = ((((pos?.quantity || 0) * px) + orderVal) / eq) * 100;
-    const stkOk = postStockPct <= rules.max_single_stock_pct;
-    checks.push({ rule: `Single-Stock (${sym})`, limit: `<= ${rules.max_single_stock_pct}%`, observed: `${postStockPct.toFixed(2)}%`, passed: stkOk, detail: "Single stock cap." });
-    if (!stkOk) rejections.push(`Single-stock allocation (${postStockPct.toFixed(2)}%) exceeds ${rules.max_single_stock_pct}%.`);
-
-    const secExisting = store.portfolio.positions.filter((x) => x.sector === sector).reduce((a, x) => a + x.quantity * x.last_price, 0);
-    const postSecPct = ((secExisting + orderVal) / eq) * 100;
-    const secOk = postSecPct <= rules.max_sector_pct;
-    checks.push({ rule: `Sector (${sector})`, limit: `<= ${rules.max_sector_pct}%`, observed: `${postSecPct.toFixed(2)}%`, passed: secOk, detail: "Sector limit." });
-    if (!secOk) rejections.push(`Sector allocation (${postSecPct.toFixed(2)}%) exceeds ${rules.max_sector_pct}%.`);
-  }
-
-  const approved = rejections.length === 0;
-  const decision = approved ? "APPROVED" : "REJECTED";
-  if (approved) {
-    if (side === "BUY") {
-      store.portfolio.cash_balance = Number((store.portfolio.cash_balance - orderVal).toFixed(2));
-      if (!pos) store.portfolio.positions.push({ id: crypto.randomUUID(), symbol: sym, sector, quantity: qty, avg_cost: px, last_price: px });
-      else {
-        pos.avg_cost = Number((((pos.quantity * pos.avg_cost) + orderVal) / (pos.quantity + qty)).toFixed(2));
-        pos.quantity += qty;
-        pos.last_price = px;
-      }
-    } else if (pos) {
-      store.portfolio.cash_balance = Number((store.portfolio.cash_balance + orderVal).toFixed(2));
-      pos.quantity -= qty;
-      if (pos.quantity <= 0) store.portfolio.positions = store.portfolio.positions.filter((x) => x.symbol !== sym);
-    }
-  }
-  const tx = {
-    id: crypto.randomUUID(),
-    symbol: sym,
-    sector,
-    side,
-    requested_allocation_pct: body.allocation_pct || null,
-    quantity: qty,
-    execution_price: px,
-    order_value: orderVal,
-    status: decision,
-    rejection_reason: rejections.join("; ") || null,
-    risk_checks: checks,
-    created_at: new Date().toISOString(),
+  const quoteCitation = {
+    document_title: `${sym} Live NSE Quote Snapshot`,
+    document_url: "https://mcp.nseindia.in/cmmkt/mcp",
+    publisher: "NSE_MCP",
+    passage: `${sym} Last Price ₹${px}`,
+    retrieved_at: detail?.quote?.fetched_at || null,
+    run_id: body.run_id || null,
   };
-  store.portfolio.transactions.unshift(tx);
-  saveStore(store);
-  return {
-    validation: { approved, decision, symbol: sym, side, quantity: qty, execution_price: px, order_value: orderVal, checks, rejection_reasons: rejections },
-    quote_citation: {
-      document_title: `${sym} Live NSE Quote Snapshot`,
-      document_url: "https://mcp.nseindia.in/cmmkt/mcp",
-      publisher: "NSE_MCP",
-      passage: `${sym} Last Price ₹${px}`,
-      retrieved_at: detail?.quote?.fetched_at || null,
-      run_id: body.run_id || null,
+
+  const tradeResult = await executePaperTradeRepo({
+    idempotencyKey: body.idempotency_key || null,
+    runId: body.run_id || null,
+    quoteCitation,
+    evaluateFn: (bundle) => {
+      const summaryBefore = buildPortfolioSummary(bundle);
+      const rules = bundle.portfolio.risk_rules;
+      const eq = summaryBefore.total_equity;
+      const qty = body.quantity
+        ? Math.floor(Number(body.quantity))
+        : px > 0 && body.allocation_pct
+          ? Math.floor((eq * (Number(body.allocation_pct) / 100)) / px)
+          : 0;
+      const orderVal = Number((Math.max(0, qty) * px).toFixed(2));
+      const pos = bundle.portfolio.positions.find((x) => x.symbol === sym);
+      const checks = [];
+      const rejections = [];
+
+      if (px <= 0 || !Number.isFinite(qty) || qty <= 0) {
+        rejections.push(px <= 0 ? "Live market price unavailable." : "Order sizes to 0 shares.");
+      } else if (side === "SELL") {
+        const held = pos?.quantity || 0;
+        const ok = held >= qty;
+        checks.push({ rule: "Holdings Availability", limit: `<= ${held} shares`, observed: `${qty} shares`, passed: ok, detail: "Short selling disabled." });
+        if (!ok) rejections.push(`Insufficient holdings: only ${held} held.`);
+      } else {
+        const ddOk = summaryBefore.drawdown_pct < rules.drawdown_review_threshold_pct;
+        checks.push({ rule: "Drawdown Guard", limit: `< ${rules.drawdown_review_threshold_pct}%`, observed: `${summaryBefore.drawdown_pct}%`, passed: ddOk, detail: "Halts new buys on drawdown breach." });
+        if (!ddOk) rejections.push("Drawdown guard reached.");
+
+        const cashOk = orderVal <= bundle.portfolio.cash_balance;
+        checks.push({ rule: "Available Cash", limit: `<= ₹${bundle.portfolio.cash_balance.toFixed(0)}`, observed: `₹${orderVal.toFixed(0)}`, passed: cashOk, detail: "Cannot spend unavailable virtual cash." });
+        if (!cashOk) rejections.push("Insufficient virtual cash.");
+
+        const postCashPct = ((bundle.portfolio.cash_balance - orderVal) / eq) * 100;
+        const resOk = postCashPct >= rules.min_cash_reserve_pct;
+        checks.push({ rule: "Min Cash Reserve", limit: `>= ${rules.min_cash_reserve_pct}%`, observed: `${postCashPct.toFixed(2)}%`, passed: resOk, detail: "Liquidity buffer enforced." });
+        if (!resOk) rejections.push("Minimum cash reserve breached.");
+
+        const postStockPct = ((((pos?.quantity || 0) * px) + orderVal) / eq) * 100;
+        const stkOk = postStockPct <= rules.max_single_stock_pct;
+        checks.push({ rule: `Single-Stock (${sym})`, limit: `<= ${rules.max_single_stock_pct}%`, observed: `${postStockPct.toFixed(2)}%`, passed: stkOk, detail: "Single stock cap." });
+        if (!stkOk) rejections.push(`Single-stock allocation (${postStockPct.toFixed(2)}%) exceeds ${rules.max_single_stock_pct}%.`);
+
+        const secExisting = bundle.portfolio.positions.filter((x) => x.sector === sector).reduce((a, x) => a + x.quantity * x.last_price, 0);
+        const postSecPct = ((secExisting + orderVal) / eq) * 100;
+        const secOk = postSecPct <= rules.max_sector_pct;
+        checks.push({ rule: `Sector (${sector})`, limit: `<= ${rules.max_sector_pct}%`, observed: `${postSecPct.toFixed(2)}%`, passed: secOk, detail: "Sector limit." });
+        if (!secOk) rejections.push(`Sector allocation (${postSecPct.toFixed(2)}%) exceeds ${rules.max_sector_pct}%.`);
+      }
+
+      const approved = rejections.length === 0;
+      const decision = approved ? "APPROVED" : "REJECTED";
+      let nextCashBalance = bundle.portfolio.cash_balance;
+      let nextQuantity = pos?.quantity || 0;
+      let nextAvgCost = pos?.avg_cost || 0;
+      let positionOp = "none";
+
+      if (approved) {
+        if (side === "BUY") {
+          nextCashBalance = Number((bundle.portfolio.cash_balance - orderVal).toFixed(2));
+          nextAvgCost = pos
+            ? Number((((pos.quantity * pos.avg_cost) + orderVal) / (pos.quantity + qty)).toFixed(2))
+            : px;
+          nextQuantity = (pos?.quantity || 0) + qty;
+          positionOp = "upsert";
+        } else if (pos) {
+          nextCashBalance = Number((bundle.portfolio.cash_balance + orderVal).toFixed(2));
+          nextQuantity = pos.quantity - qty;
+          positionOp = nextQuantity <= 0 ? "delete" : "upsert";
+        }
+      }
+
+      return {
+        approved,
+        decision,
+        symbol: sym,
+        sector,
+        side,
+        requestedAllocationPct: body.allocation_pct || null,
+        quantity: Math.max(0, qty),
+        executionPrice: px,
+        orderValue: orderVal,
+        checks,
+        rejections,
+        nextCashBalance,
+        nextPeakEquity: Math.max(bundle.portfolio.peak_equity, summaryBefore.total_equity),
+        nextQuantity,
+        nextAvgCost,
+        positionOp,
+      };
     },
-    transaction_id: tx.id,
-    portfolio: buildPortfolioSummary(store),
+  });
+
+  return {
+    duplicate: tradeResult.duplicate,
+    validation: tradeResult.validation,
+    quote_citation: tradeResult.quote_citation,
+    transaction_id: tradeResult.transaction_id,
+    portfolio: buildPortfolioSummary(tradeResult.bundle),
   };
 }
 
-export function stressTestFlow(body) {
+export async function stressTestFlow(body) {
   const dropPct = Number(body.market_drop_pct || 10);
-  const store = loadStore();
+  const store = await getPortfolioStateRepo();
   const base = buildPortfolioSummary(store);
   const stressedPos = store.portfolio.positions.reduce((a, pos) => a + pos.quantity * pos.last_price * (1 - dropPct / 100), 0);
   const stressedEq = Number((store.portfolio.cash_balance + stressedPos).toFixed(2));
@@ -180,15 +216,9 @@ export function stressTestFlow(body) {
 }
 
 export async function resetPortfolioFlow() {
-  const store = loadStore();
   const idx = await getIndexQuote("NIFTY 50");
-  store.portfolio.cash_balance = 100000;
-  store.portfolio.peak_equity = 100000;
-  store.portfolio.positions = [];
-  store.portfolio.transactions = [];
-  store.portfolio.benchmark_start_level = idx?.last || null;
-  saveStore(store);
-  return buildPortfolioSummary(store, idx?.last || null);
+  const bundle = await resetPortfolioRepo(idx?.last || null);
+  return buildPortfolioSummary(bundle, idx?.last || null);
 }
 
 export async function runShockFlow(body) {
@@ -214,23 +244,22 @@ export async function runShockFlow(body) {
     quotePrice: detail?.quote?.last_price || null,
   });
   const shock = buildShockPayload({ sym, shockType: body.shock_type || "fake_shock", title: body.title || "Shock Event", inputText: body.input_text || "", sourceUrl: body.source_url || null, detail, ver, urlCheck });
-  const store = loadStore();
-  store.shocks.unshift(shock);
-  store.auditLogs.unshift({
+  await saveMarketShockRepo(shock, {
     id: crypto.randomUUID(),
     event_type: "market_shock_evaluated",
     severity: shock.injection_detected ? "critical" : shock.classification === "Unverified" ? "warning" : "info",
     actor: "shock_verifier",
     symbol: sym,
     message: `Shock '${shock.title}' -> ${shock.classification} (risk_limits_modified=False)`,
-    details: null,
+    details: { classification: shock.classification, injection_detected: shock.injection_detected },
     created_at: shock.created_at,
   });
-  saveStore(store);
   return shock;
 }
 
-export async function uploadShockPdfFlow(rawBody) {
+export async function uploadShockPdfFlow(rawBuffer) {
+  const buf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(String(rawBuffer || ""), "latin1");
+  const rawBody = buf.toString("latin1");
   const pickField = (name) => {
     const m = rawBody.match(new RegExp(`name="${name}"\\r\\n\\r\\n([\\s\\S]*?)\\r\\n--`, "i"));
     return m ? m[1].trim() : "";
@@ -240,7 +269,12 @@ export async function uploadShockPdfFlow(rawBody) {
   const extraText = pickField("input_text");
   const readable = (rawBody.match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || []).join(" ");
   const combinedText = `${extraText}\n${readable}`.trim();
-  const [detail, newsRes, filingsRes] = await Promise.all([getCompanyDetail(sym), discoverNews(sym), fetchFilingsAndSec(sym)]);
+
+  const [detail, newsRes, filingsRes] = await Promise.all([
+    getCompanyDetail(sym),
+    discoverNews(sym),
+    fetchFilingsAndSec(sym),
+  ]);
   const ver = verifyRumour({
     symbol: sym,
     companyName: detail?.company?.name || sym,
@@ -250,10 +284,39 @@ export async function uploadShockPdfFlow(rawBody) {
     newsArticles: newsRes.articles,
     quotePrice: detail?.quote?.last_price || null,
   });
-  const shock = buildShockPayload({ sym, shockType: pickField("shock_type") || "poisoned_document", title, inputText: extraText || "[PDF Document Uploaded]", sourceUrl: null, detail, ver, urlCheck: { verified: false, reason: null } });
-  const store = loadStore();
-  store.shocks.unshift(shock);
-  saveStore(store);
+
+  const durableDoc = await storeDocumentDurableRepo({
+    symbol: sym,
+    title,
+    filename: "uploaded-shock.pdf",
+    rawBuffer: buf,
+    extractedText: combinedText,
+    docHash: ver.security_scan.document_hash || sha256Hex(rawBody),
+    publisher: "Shock Lab Upload",
+    sourceType: "uploaded_pdf",
+    metadata: { injection_detected: ver.security_scan.injection_detected, patterns: ver.security_scan.patterns_matched },
+  });
+
+  const shock = buildShockPayload({
+    sym,
+    shockType: pickField("shock_type") || "poisoned_document",
+    title,
+    inputText: extraText || "[PDF Document Uploaded]",
+    sourceUrl: durableDoc.storage_uri,
+    detail,
+    ver,
+    urlCheck: { verified: false, reason: null },
+  });
+  await saveMarketShockRepo(shock, {
+    id: crypto.randomUUID(),
+    event_type: ver.security_scan.injection_detected ? "prompt_injection_quarantined" : "shock_pdf_ingested",
+    severity: ver.security_scan.injection_detected ? "critical" : "info",
+    actor: "shock_pdf_scanner",
+    symbol: sym,
+    message: `PDF '${title}' -> ${shock.classification} (stored=${durableDoc.storage_uri})`,
+    details: { document_id: durableDoc.document_id, injection_detected: shock.injection_detected },
+    created_at: shock.created_at,
+  });
   return shock;
 }
 

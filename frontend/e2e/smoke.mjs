@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import handler from "../../api/index.mjs";
+import { closeDbPool } from "../../api/_lib/store.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendDir = path.resolve(__dirname, "..");
@@ -189,6 +190,7 @@ async function main() {
     if (browser) await browser.close().catch(() => {});
     previewProc.kill("SIGTERM");
     await new Promise((resolve) => apiServer.close(resolve));
+    await closeDbPool();
   }
 }
 

@@ -16,7 +16,14 @@ import {
   computePriceTechnicals,
   computeWalkForwardForecast,
 } from "./engines.mjs";
-import { loadStore, saveStore } from "./store.mjs";
+import {
+  commitForecastRepo,
+  evaluatePendingForecastsRepo,
+  getForecastPerformanceRepo,
+  getResearchRunRepo,
+  saveDebateRepo,
+  saveResearchRunRepo,
+} from "./store.mjs";
 
 function collectRunEvidence({ sym, companyName, quote, hist6, tech, fundamentals, filingsRes, newsRes }) {
   let evIdx = 1;
@@ -181,7 +188,7 @@ function buildVerifiedClaims({ sym, companyName, quote, hist6, tech, quoteEv, ev
   return claims;
 }
 
-export async function runResearchFlow(symbol) {
+export async function runResearchFlow(symbol, { idempotencyKey = null } = {}) {
   const sym = symbol.trim().toUpperCase();
   const [detail, hist6, idxHist, fundamentals, newsRes, filingsRes] = await Promise.all([
     getCompanyDetail(sym),
@@ -244,15 +251,11 @@ export async function runResearchFlow(symbol) {
   };
   runObj.beginner_summary = buildBeginnerExplanation(runObj);
 
-  const store = loadStore();
-  store.runs[runId] = runObj;
-  saveStore(store);
-  return runObj;
+  return saveResearchRunRepo(runObj, idempotencyKey);
 }
 
 export async function runDebateFlow(runId) {
-  const store = loadStore();
-  const run = store.runs[runId];
+  const run = await getResearchRunRepo(runId);
   if (!run) return null;
 
   const tech = run.market_summary?.technicals || {};
@@ -268,7 +271,7 @@ export async function runDebateFlow(runId) {
 
   const llmBrief = {
     symbol: run.symbol,
-    company: run.market_summary?.company_name || run.symbol,
+    company: run.fundamentals?.company_name || run.symbol,
     quote,
     technicals: tech,
     sentiment: sent,
@@ -444,13 +447,11 @@ export async function runDebateFlow(runId) {
     },
     forecast,
   };
-  store.debates[runId] = debate;
-  run.debate_status = "completed";
-  saveStore(store);
+  await saveDebateRepo(runId, debate);
   return debate;
 }
 
-export async function commitForecastFlow(symbol, runId = null) {
+export async function commitForecastFlow(symbol, runId = null, { idempotencyKey = null } = {}) {
   const sym = symbol.trim().toUpperCase();
   const [hist18, idxHist] = await Promise.all([getStockHistory(sym, 18), getIndexHistory("NIFTY 50", 18)]);
   const comp = computeWalkForwardForecast(sym, hist18.candles, idxHist, "NIFTY 50");
@@ -477,49 +478,29 @@ export async function commitForecastFlow(symbol, runId = null) {
     resolved_at: null,
     created_at: new Date().toISOString(),
   };
-  const store = loadStore();
-  store.forecasts.unshift(row);
-  saveStore(store);
-  return row;
+  return commitForecastRepo(row, idempotencyKey);
 }
 
 export async function evaluateForecastsFlow() {
-  const store = loadStore();
   const today = new Date().toISOString().slice(0, 10);
-  const resolvedIds = [];
-  for (const fc of store.forecasts) {
-    if (fc.outcome_status !== "pending" || !fc.evaluation_date || fc.evaluation_date > today) continue;
+  return evaluatePendingForecastsRepo(today, async (fc) => {
     const [hist, idxHist] = await Promise.all([getStockHistory(fc.symbol, 3), getIndexHistory("NIFTY 50", 3)]);
-    const sEnd = hist.candles.find((c) => c.date >= fc.evaluation_date) || hist.candles[hist.candles.length - 1];
+    const sEnd = hist.candles.find((c) => c.trade_date >= fc.evaluation_date) || hist.candles[hist.candles.length - 1];
     const bEnd = idxHist.find((c) => c.date >= fc.evaluation_date) || idxHist[idxHist.length - 1];
-    if (!sEnd || !bEnd || !fc.base_stock_close || !fc.base_benchmark_close) continue;
+    if (!sEnd || !bEnd || !fc.base_stock_close || !fc.base_benchmark_close) return null;
     const sRet = Number((((sEnd.close - fc.base_stock_close) / fc.base_stock_close) * 100).toFixed(2));
     const bRet = Number((((bEnd.close - fc.base_benchmark_close) / fc.base_benchmark_close) * 100).toFixed(2));
     const ex = Number((sRet - bRet).toFixed(2));
-    fc.actual_stock_return_pct = sRet;
-    fc.actual_benchmark_return_pct = bRet;
-    fc.actual_excess_return_pct = ex;
-    fc.outcome_status = ex >= 0 ? "outperformed" : "underperformed";
-    fc.resolved_at = new Date().toISOString();
-    resolvedIds.push(fc.forecast_id);
-  }
-  if (resolvedIds.length) saveStore(store);
-  return { evaluated_count: resolvedIds.length, resolved_ids: resolvedIds };
+    return {
+      actual_stock_return_pct: sRet,
+      actual_benchmark_return_pct: bRet,
+      actual_excess_return_pct: ex,
+      outcome_status: ex >= 0 ? "outperformed" : "underperformed",
+      resolved_at: new Date().toISOString(),
+    };
+  });
 }
 
-export function getForecastPerformanceFlow() {
-  const list = loadStore().forecasts;
-  const cal = list.filter((f) => f.walkforward_metrics);
-  const avgBrier = cal.length ? Number((cal.reduce((a, f) => a + f.walkforward_metrics.brier_score, 0) / cal.length).toFixed(4)) : null;
-  const avgHit = cal.length ? Number((cal.reduce((a, f) => a + f.walkforward_metrics.hit_rate, 0) / cal.length).toFixed(4)) : null;
-  return {
-    total_forecasts: list.length,
-    pending_forecasts: list.filter((f) => f.outcome_status === "pending").length,
-    resolved_forecasts: list.filter((f) => f.outcome_status !== "pending").length,
-    live_brier_score: null,
-    live_hit_rate: null,
-    avg_walkforward_brier_score: avgBrier,
-    avg_walkforward_hit_rate: avgHit,
-    checked_at: new Date().toISOString(),
-  };
+export async function getForecastPerformanceFlow() {
+  return getForecastPerformanceRepo();
 }

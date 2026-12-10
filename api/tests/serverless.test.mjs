@@ -3,8 +3,13 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 
 import handler, { resetRateLimiter } from "../index.mjs";
+import { closeDbPool } from "../_lib/store.mjs";
 import { generateStructuredJson, getProviderChain } from "../_lib/llm.mjs";
 import { computeWalkForwardForecast, evaluateGuardrail, verifyRumour } from "../_lib/engines.mjs";
+
+test.after(async () => {
+  await closeDbPool();
+});
 
 function mockReqRes({ method = "GET", url = "/health", headers = {}, body = null } = {}) {
   const req = new EventEmitter();
