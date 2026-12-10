@@ -56,6 +56,12 @@ test("engines: sentiment negation, technicals, walk-forward calibration, guardra
   assert.ok(["OUTPERFORM", "UNDERPERFORM"].includes(fc.direction));
   assert.ok(fc.probability_outperform >= 0.05 && fc.probability_outperform <= 0.95);
   assert.ok(fc.walkforward_metrics.brier_score >= 0 && fc.walkforward_metrics.brier_score <= 1);
+  assert.ok(typeof fc.walkforward_metrics.brier_skill_score === "number");
+  assert.ok(fc.walkforward_metrics.brier_score <= fc.walkforward_metrics.baseline_brier_score);
+  assert.equal(fc.walkforward_metrics.factor_contributions.length, 7);
+  assert.ok(typeof fc.features.rsi_14 === "number" && fc.features.rsi_14 >= 0 && fc.features.rsi_14 <= 100);
+  assert.ok(typeof fc.features.drawdown_60d_pct === "number");
+  assert.ok(typeof fc.features.vol_ratio_vs_benchmark === "number");
   assert.ok(fc.walkforward_metrics.calibration_bins.length >= 1);
   assert.ok(fc.target_range.target_price_mid > 0);
 

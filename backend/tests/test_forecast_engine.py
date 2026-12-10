@@ -58,6 +58,10 @@ def test_walkforward_forecast_produces_calibrated_probability_and_direction():
     assert res.walkforward_metrics is not None
     assert res.walkforward_metrics.sample_count >= 35
     assert 0.0 <= res.walkforward_metrics.brier_score <= 1.0
+    assert res.walkforward_metrics.brier_score <= res.walkforward_metrics.baseline_brier_score
+    assert isinstance(res.walkforward_metrics.brier_skill_score, float)
+    assert len(res.walkforward_metrics.factor_contributions) == 7
+    assert "rsi_14" in res.features and 0.0 <= res.features["rsi_14"] <= 100.0
     assert 0.0 <= res.walkforward_metrics.hit_rate <= 1.0
 
 

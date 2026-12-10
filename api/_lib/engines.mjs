@@ -158,7 +158,7 @@ function scaleFitTransform(X) {
     for (let i = 0; i < n; i++) v += (X[i][j] - mu[j]) ** 2;
     sd[j] = Math.sqrt(v / n) || 1;
   }
-  const transform = (rows) => rows.map((r) => r.map((v, j) => (v - mu[j]) / sd[j]));
+  const transform = (rows) => rows.map((r) => r.map((v, j) => Math.max(-2.5, Math.min(2.5, (v - mu[j]) / sd[j]))));
   return { scaled: transform(X), transform };
 }
 
@@ -219,6 +219,7 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
 
   const startIdx = 60;
   const XAll = [];
+  const metaAll = [];
   const yAll = [];
   const fwdStockAll = [];
   const fwdExcessAll = [];
@@ -230,17 +231,39 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
     const b60 = bench[i] / bench[i - 60] - 1;
     let sum20 = 0;
     let volSum20 = 0;
+    let max60 = 0;
+    let gain14 = 0;
+    let loss14 = 0;
     const dr = [];
+    const br = [];
+    for (let k = i - 59; k <= i; k++) if (closes[k] > max60) max60 = closes[k];
+    for (let k = i - 13; k <= i; k++) {
+      const diff = closes[k] - closes[k - 1];
+      if (diff > 0) gain14 += diff;
+      else loss14 -= diff;
+    }
     for (let k = i - 19; k <= i; k++) {
       sum20 += closes[k];
       volSum20 += vols[k];
       dr.push(closes[k] / closes[k - 1] - 1);
+      br.push(bench[k] / bench[k - 1] - 1);
     }
     const sma20 = sum20 / 20;
     const avgVol20 = volSum20 / 20;
     const muDr = dr.reduce((a, b) => a + b, 0) / 20;
+    const muBr = br.reduce((a, b) => a + b, 0) / 20;
     const annVol = Math.sqrt(dr.reduce((a, x) => a + (x - muDr) ** 2, 0) / 20) * Math.sqrt(252);
-    XAll.push([r5, r20, r60, r20 - b20, r60 - b60, annVol, sma20 > 0 ? closes[i] / sma20 - 1 : 0, Math.min(3, vols[i] / Math.max(1, avgVol20))]);
+    const benchVol = Math.sqrt(br.reduce((a, x) => a + (x - muBr) ** 2, 0) / 20) * Math.sqrt(252) || 0.1;
+    const distSma20 = sma20 > 0 ? closes[i] / sma20 - 1 : 0;
+    const volRatio = Math.min(3, vols[i] / Math.max(1, avgVol20));
+    const rsi14Centered = gain14 + loss14 > 0 ? gain14 / (gain14 + loss14) - 0.5 : 0;
+    const dd60 = max60 > 0 ? closes[i] / max60 - 1 : 0;
+    const volRatioBench = Math.min(4, annVol / benchVol);
+    const ex20 = r20 - b20;
+    const ex60 = r60 - b60;
+
+    XAll.push([ex20, ex60, annVol, distSma20, rsi14Centered, dd60, volRatioBench]);
+    metaAll.push([r5, r20, r60, ex20, ex60, annVol, distSma20, volRatio, (rsi14Centered + 0.5) * 100, dd60, volRatioBench]);
 
     if (i + horizon < dates.length) {
       const fs = closes[i + horizon] / closes[i] - 1;
@@ -263,7 +286,7 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
     const ytr = yAll.slice(0, trainEnd);
     if (new Set(ytr).size < 2) continue;
     const sc = scaleFitTransform(Xtr);
-    const clf = fitLogistic(sc.scaled, ytr, 2.0, 220, 0.12);
+    const clf = fitLogistic(sc.scaled, ytr, 40.0, 85, 0.16);
     const batchEnd = Math.min(p + 5, labeledCount);
     const Xval = sc.transform(XAll.slice(p, batchEnd));
     for (let k = 0; k < Xval.length; k++) {
@@ -309,10 +332,26 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
   const hitRate = oosCal.filter((p, i) => (p >= 0.5 ? 1 : 0) === oosY[i]).length / nOos;
 
   const scFinal = scaleFitTransform(XAll.slice(0, labeledCount));
-  const clfFinal = fitLogistic(scFinal.scaled, yAll, 2.0, 250, 0.12);
+  const clfFinal = fitLogistic(scFinal.scaled, yAll, 40.0, 95, 0.16);
   const latestScaled = scFinal.transform([XAll[XAll.length - 1]])[0];
   const rawLatest = Math.min(1 - 1e-4, Math.max(1e-4, clfFinal.predictOne(latestScaled)));
   const prob = Number(Math.min(0.95, Math.max(0.05, platt.predictOne([Math.log(rawLatest / (1 - rawLatest))]))).toFixed(4));
+  const factorNames = [
+    "excess_return_20d",
+    "excess_return_60d",
+    "annualized_vol_20d",
+    "dist_from_sma20",
+    "rsi_14",
+    "drawdown_60d",
+    "vol_ratio_vs_benchmark",
+  ];
+  const factorContributions = factorNames
+    .map((name, idx) => ({
+      factor: name,
+      contribution_logit: Number((clfFinal.w[idx] * latestScaled[idx]).toFixed(4)),
+    }))
+    .sort((a, b) => Math.abs(b.contribution_logit) - Math.abs(a.contribution_logit));
+  const brierSkillScore = baselineBrier > 0 ? Number((1 - brier / baselineBrier).toFixed(4)) : 0;
 
   const direction = prob >= 0.5 ? "OUTPERFORM" : "UNDERPERFORM";
   const spot = closes[closes.length - 1];
@@ -352,7 +391,7 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
     .filter(Boolean);
 
   const pctShow = (prob * 100).toFixed(1);
-  const lv = XAll[XAll.length - 1];
+  const lv = metaAll[metaAll.length - 1];
   return {
     symbol: sym,
     benchmark,
@@ -386,10 +425,12 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
       sample_count: nOos,
       brier_score: Number(brier.toFixed(4)),
       baseline_brier_score: Number(baselineBrier.toFixed(4)),
+      brier_skill_score: brierSkillScore,
       log_loss_value: Number(logLossVal.toFixed(4)),
       hit_rate: Number(hitRate.toFixed(4)),
       base_outperform_rate: Number(baseRate.toFixed(4)),
       calibration_bins: calBins,
+      factor_contributions: factorContributions,
     },
     features: {
       ret_5d_pct: Number((lv[0] * 100).toFixed(2)),
@@ -400,6 +441,9 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
       annualized_vol_20d_pct: Number((lv[5] * 100).toFixed(2)),
       dist_from_sma20_pct: Number((lv[6] * 100).toFixed(2)),
       volume_ratio_20d: Number(lv[7].toFixed(2)),
+      rsi_14: Number(lv[8].toFixed(2)),
+      drawdown_60d_pct: Number((lv[9] * 100).toFixed(2)),
+      vol_ratio_vs_benchmark: Number(lv[10].toFixed(2)),
     },
     assumptions: [
       "Returns use split/bonus-adjusted close-to-close NSE Bhavcopy prices.",

@@ -30,10 +30,12 @@ class WalkForwardMetrics(BaseModel):
     sample_count: int
     brier_score: float
     baseline_brier_score: float
+    brier_skill_score: float = 0.0
     log_loss_value: float
     hit_rate: float
     base_outperform_rate: float
     calibration_bins: list[CalibrationBin] = Field(default_factory=list)
+    factor_contributions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TargetRange(BaseModel):
@@ -118,7 +120,7 @@ def _build_causal_feature_matrix(
     index_by_date: dict[date, float],
     horizon: int,
     lookback: int = 60,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Build strictly causal rolling technical/relative-strength features and forward targets."""
     closes = np.array([stock_by_date[d].close for d in common_dates], dtype=float)
     volumes = np.array([float(stock_by_date[d].volume or 0.0) for d in common_dates], dtype=float)
@@ -127,6 +129,7 @@ def _build_causal_feature_matrix(
     daily_rets[1:] = (closes[1:] - closes[:-1]) / closes[:-1]
 
     features_list: list[list[float]] = []
+    meta_list: list[list[float]] = []
     for i in range(lookback, len(common_dates)):
         ret_5d = (closes[i] / closes[i - 5]) - 1.0
         ret_20d = (closes[i] / closes[i - 20]) - 1.0
@@ -134,12 +137,37 @@ def _build_causal_feature_matrix(
         excess_20d = ret_20d - ((bench[i] / bench[i - 20]) - 1.0)
         excess_60d = ret_60d - ((bench[i] / bench[i - 60]) - 1.0)
         vol_20d = float(np.std(daily_rets[i - 19 : i + 1]) * math.sqrt(252.0))
+        bench_rets = (bench[i - 19 : i + 1] - bench[i - 20 : i]) / bench[i - 20 : i]
+        bench_vol = max(0.1, float(np.std(bench_rets) * math.sqrt(252.0)))
         sma_20 = float(np.mean(closes[i - 19 : i + 1]))
         dist_sma20 = (closes[i] / sma_20) - 1.0 if sma_20 > 0 else 0.0
         avg_vol20 = float(np.mean(volumes[i - 19 : i + 1]))
-        vol_ratio = (volumes[i] / avg_vol20) if avg_vol20 > 0 else 1.0
+        vol_ratio = min(3.0, (volumes[i] / avg_vol20) if avg_vol20 > 0 else 1.0)
+        diffs14 = np.diff(closes[i - 14 : i + 1])
+        gain14 = float(np.sum(diffs14[diffs14 > 0]))
+        loss14 = float(-np.sum(diffs14[diffs14 < 0]))
+        rsi_centered = (gain14 / (gain14 + loss14) - 0.5) if (gain14 + loss14) > 0 else 0.0
+        max60 = float(np.max(closes[i - 59 : i + 1]))
+        dd60 = (closes[i] / max60 - 1.0) if max60 > 0 else 0.0
+        vol_ratio_bench = min(4.0, vol_20d / bench_vol)
+
         features_list.append(
-            [ret_5d, ret_20d, ret_60d, excess_20d, excess_60d, vol_20d, dist_sma20, vol_ratio]
+            [excess_20d, excess_60d, vol_20d, dist_sma20, rsi_centered, dd60, vol_ratio_bench]
+        )
+        meta_list.append(
+            [
+                ret_5d,
+                ret_20d,
+                ret_60d,
+                excess_20d,
+                excess_60d,
+                vol_20d,
+                dist_sma20,
+                vol_ratio,
+                (rsi_centered + 0.5) * 100.0,
+                dd60,
+                vol_ratio_bench,
+            ]
         )
 
     X_all = np.array(features_list, dtype=float)
@@ -155,7 +183,7 @@ def _build_causal_feature_matrix(
         fwd_excess_all[k] = (fwd_stock - fwd_bench) * 100.0
         y_all[k] = 1 if fwd_stock > fwd_bench else 0
 
-    return closes, bench, X_all, y_all, fwd_stock_all, fwd_excess_all
+    return closes, bench, X_all, np.array(meta_list, dtype=float), y_all, fwd_stock_all, fwd_excess_all
 
 
 def _run_embargoed_walkforward(
@@ -182,12 +210,12 @@ def _run_embargoed_walkforward(
             continue
 
         scaler = StandardScaler()
-        X_tr_scaled = scaler.fit_transform(X_train)
-        clf = LogisticRegression(C=0.5, max_iter=500, random_state=42)
+        X_tr_scaled = np.clip(scaler.fit_transform(X_train), -2.5, 2.5)
+        clf = LogisticRegression(C=0.05, max_iter=300, random_state=42)
         clf.fit(X_tr_scaled, y_train)
 
         batch_end = min(pred_idx + step, labeled_count)
-        X_val_scaled = scaler.transform(X_all[pred_idx:batch_end])
+        X_val_scaled = np.clip(scaler.transform(X_all[pred_idx:batch_end]), -2.5, 2.5)
         probs = clf.predict_proba(X_val_scaled)[:, 1]
         oos_raw_probs.extend(probs.tolist())
         oos_targets.extend(y_all[pred_idx:batch_end].tolist())
@@ -233,6 +261,7 @@ def _fit_platt_calibrator(
         sample_count=len(oos_targets),
         brier_score=round(brier, 4),
         baseline_brier_score=round(baseline_brier, 4),
+        brier_skill_score=round(1.0 - (brier / max(baseline_brier, 1e-6)), 4),
         log_loss_value=round(ll, 4),
         hit_rate=round(hit_rate, 4),
         base_outperform_rate=round(base_rate, 4),
@@ -282,6 +311,9 @@ def _format_latest_features(latest_vec: np.ndarray) -> dict[str, float]:
         "annualized_vol_20d_pct": round(float(latest_vec[5] * 100.0), 2),
         "dist_from_sma20_pct": round(float(latest_vec[6] * 100.0), 2),
         "volume_ratio_20d": round(float(latest_vec[7]), 2),
+        "rsi_14": round(float(latest_vec[8]), 2),
+        "drawdown_60d_pct": round(float(latest_vec[9] * 100.0), 2),
+        "vol_ratio_vs_benchmark": round(float(latest_vec[10]), 2),
     }
 
 
@@ -330,7 +362,7 @@ def compute_walkforward_forecast(
             assumptions=["Model abstains rather than emitting an uncalibrated probability."],
         )
 
-    closes, bench, X_all, y_all, fwd_stock_all, fwd_excess_all = _build_causal_feature_matrix(
+    closes, bench, X_all, meta_all, y_all, fwd_stock_all, fwd_excess_all = _build_causal_feature_matrix(
         common_dates, stock_by_date, index_by_date, horizon
     )
     labeled_count = len(y_all)
@@ -362,14 +394,32 @@ def compute_walkforward_forecast(
     calibrator, oos_cal_probs, metrics = _fit_platt_calibrator(oos_raw_probs, oos_targets)
 
     final_scaler = StandardScaler()
-    X_resolved_scaled = final_scaler.fit_transform(X_all[:labeled_count])
-    final_clf = LogisticRegression(C=0.5, max_iter=500, random_state=42)
+    X_resolved_scaled = np.clip(final_scaler.fit_transform(X_all[:labeled_count]), -2.5, 2.5)
+    final_clf = LogisticRegression(C=0.05, max_iter=300, random_state=42)
     final_clf.fit(X_resolved_scaled, y_all)
 
-    latest_scaled = final_scaler.transform(X_all[-1].reshape(1, -1))
+    latest_scaled = np.clip(final_scaler.transform(X_all[-1].reshape(1, -1)), -2.5, 2.5)
     raw_latest = float(np.clip(final_clf.predict_proba(latest_scaled)[0, 1], 1e-4, 1.0 - 1e-4))
     latest_logit = np.array([[math.log(raw_latest / (1.0 - raw_latest))]])
     calibrated_prob = round(float(np.clip(calibrator.predict_proba(latest_logit)[0, 1], 0.05, 0.95)), 4)
+
+    factor_names = (
+        "excess_return_20d",
+        "excess_return_60d",
+        "annualized_vol_20d",
+        "dist_from_sma20",
+        "rsi_14",
+        "drawdown_60d",
+        "vol_ratio_vs_benchmark",
+    )
+    metrics.factor_contributions = sorted(
+        [
+            {"factor": name, "contribution_logit": round(float(final_clf.coef_[0][idx] * latest_scaled[0][idx]), 4)}
+            for idx, name in enumerate(factor_names)
+        ],
+        key=lambda x: abs(float(x["contribution_logit"])),
+        reverse=True,
+    )
 
     direction: Literal["OUTPERFORM", "UNDERPERFORM"] = "OUTPERFORM" if calibrated_prob >= 0.50 else "UNDERPERFORM"
     pct_display = round(calibrated_prob * 100.0, 1)
@@ -398,7 +448,7 @@ def compute_walkforward_forecast(
         model_version=MODEL_VERSION,
         calibration_status="calibrated",
         walkforward_metrics=metrics,
-        features=_format_latest_features(X_all[-1]),
+        features=_format_latest_features(meta_all[-1]),
         assumptions=[
             "Returns are close-to-close split/bonus-adjusted price changes excluding dividends, matching NSE Bhavcopy MCP.",
             "Walk-forward training uses strictly causal expanding windows with a 20-session label embargo.",

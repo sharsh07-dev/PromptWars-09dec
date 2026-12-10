@@ -277,7 +277,21 @@ export async function runDebateFlow(runId) {
   };
 
   const evByCode = Object.fromEntries((run.evidence || []).map((e) => [e.evidence_code, e]));
-  const auxBriefText = JSON.stringify({ quote, technicals: tech, sentiment: sent });
+  const derivedBrief = (run.derived_metrics || []).slice(0, 6).map((c) => ({
+    claim_text: c.claim_text,
+    computed_value: c.computed_value,
+    units: c.units,
+    evidence_ids: c.evidence_ids,
+  }));
+  const fundCompact = run.fundamentals
+    ? {
+        trailing_pe: run.fundamentals.trailing_pe,
+        trailing_eps: run.fundamentals.trailing_eps,
+        market_cap: run.fundamentals.market_cap,
+        quarterly_rows: (run.fundamentals.quarterly_rows || []).slice(0, 2),
+      }
+    : {};
+  const auxBriefText = JSON.stringify({ quote, technicals: tech, sentiment: sent, fundamentals: fundCompact, derived: derivedBrief });
   const usageCalls = [];
 
   const llmBrief = {
@@ -285,6 +299,8 @@ export async function runDebateFlow(runId) {
     company: run.fundamentals?.company_name || run.symbol,
     quote,
     technicals: tech,
+    fundamentals: fundCompact,
+    derived_metrics: derivedBrief,
     sentiment: sent,
     evidence: (run.evidence || []).slice(0, 12).map((e) => ({
       evidence_code: e.evidence_code,
@@ -413,15 +429,32 @@ export async function runDebateFlow(runId) {
     execution_ms: 9,
   };
 
+  const prefetchedHistory = await historyPromise;
+  const forecast = await commitForecastFlow(run.symbol, runId, { prefetchedHistory });
+
   let judge = detJudge;
   if (getProviderChain().length > 0) {
     const jt0 = Date.now();
     const jRes = await generateStructuredJson({
       systemPrompt:
-        `You are the Consensus Judge reviewing Bull, Bear, and Quant reports alongside verified evidence. ` +
-        `Preserve unresolved disagreements explicitly and never invent new EV_xxx IDs. Return JSON: ` +
+        `You are the Consensus Judge reviewing Bull, Bear, and Quant reports alongside fundamentals and the calibrated walk-forward forecast. ` +
+        `Preserve unresolved disagreements explicitly, explain how quantitative probability aligns or conflicts with qualitative arguments, and never invent new EV_xxx IDs. Return JSON: ` +
         `{"direction": "BULLISH"|"BEARISH"|"NEUTRAL", "final_thesis": string, "areas_of_agreement": [string], "strongest_arguments": [string], "unresolved_uncertainties": [string], "reasoning": string, "evidence_ids": [string]}.`,
-      userPayload: JSON.stringify({ symbol: run.symbol, bull: bull.summary, bear: bear.summary, quant: quant.summary, valid_evidence_codes: [...validCodes] }),
+      userPayload: JSON.stringify({
+        symbol: run.symbol,
+        bull: bull.summary,
+        bear: bear.summary,
+        quant: quant.summary,
+        fundamentals: fundCompact,
+        calibrated_forecast: {
+          direction: forecast.direction,
+          probability_outperform: forecast.probability_outperform,
+          brier_score: forecast.walkforward_metrics?.brier_score ?? null,
+          brier_skill_score: forecast.walkforward_metrics?.brier_skill_score ?? null,
+          top_factors: (forecast.walkforward_metrics?.factor_contributions || []).slice(0, 3),
+        },
+        valid_evidence_codes: [...validCodes],
+      }),
     });
     if (jRes?.usage) usageCalls.push(jRes.usage);
     if (jRes?.data?.final_thesis) {
@@ -457,8 +490,6 @@ export async function runDebateFlow(runId) {
     { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_cost_usd: 0 }
   );
 
-  const prefetchedHistory = await historyPromise;
-  const forecast = await commitForecastFlow(run.symbol, runId, { prefetchedHistory });
   const debate = {
     run_id: runId,
     symbol: run.symbol,
