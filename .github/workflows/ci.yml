@@ -100,6 +100,7 @@ jobs:
 
   frontend-tests-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     services:
       postgres:
         image: postgres:16
@@ -134,9 +135,10 @@ jobs:
       - name: Build production bundle
         run: cd frontend && npm run build
       - name: Install Playwright Chromium & run Chrome E2E smoke suite
+        timeout-minutes: 4
         env:
           SMOKE_OFFLINE_PROVIDERS: "1"
         run: |
           cd frontend
           npx playwright install chromium --with-deps
-          npm run smoke
+          timeout 90s npm run smoke

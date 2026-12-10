@@ -78,9 +78,10 @@ async function waitForHttpReady(url, timeoutMs = 15000) {
 
 async function main() {
   const { server: apiServer, url: apiTarget } = await startLocalApiServer();
+  const viteBin = path.join(frontendDir, "node_modules/.bin/vite");
   const previewProc = spawn(
-    "npx",
-    ["vite", "preview", "--port", String(PREVIEW_PORT), "--strictPort", "--host", "127.0.0.1"],
+    viteBin,
+    ["preview", "--port", String(PREVIEW_PORT), "--strictPort", "--host", "127.0.0.1"],
     {
       cwd: frontendDir,
       env: { ...process.env, VITE_API_PROXY_TARGET: apiTarget },
@@ -211,9 +212,17 @@ async function main() {
     );
   } finally {
     if (browser) await browser.close().catch(() => {});
-    previewProc.kill("SIGTERM");
-    await new Promise((resolve) => apiServer.close(resolve));
-    await closeDbPool();
+    try {
+      previewProc.kill("SIGKILL");
+    } catch {
+      // ignore if already exited
+    }
+    apiServer.closeAllConnections?.();
+    await Promise.race([
+      new Promise((resolve) => apiServer.close(resolve)),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+    await closeDbPool().catch(() => {});
   }
 }
 
