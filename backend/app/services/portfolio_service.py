@@ -1,12 +1,13 @@
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AuditLog, Company, PaperTransaction, Portfolio, PortfolioPosition
+from app.providers.base import IndexQuote, MarketQuote
 from app.providers.nse_mcp import NSEMarketDataProvider
 from app.services.market_service import MarketService
 from app.services.risk_engine import (
@@ -67,10 +68,10 @@ class PortfolioService:
         results = await asyncio.gather(*quote_tasks, idx_task, return_exceptions=True)
 
         idx_res = results[-1]
-        current_nifty = idx_res.last if not isinstance(idx_res, Exception) and idx_res else None
+        current_nifty = idx_res.last if isinstance(idx_res, IndexQuote) else None
 
-        for pos, q in zip(positions, results[:-1]):
-            if not isinstance(q, Exception) and q.last_price and q.last_price > 0:
+        for pos, q in zip(positions, results[:-1], strict=False):
+            if isinstance(q, MarketQuote) and q.last_price and q.last_price > 0:
                 pos.last_price = float(q.last_price)
 
         if portfolio.benchmark_start_level is None and current_nifty:
@@ -205,7 +206,7 @@ class PortfolioService:
             "positions": pos_list,
             "sector_exposure": sector_exposure,
             "transactions": transactions,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
         }
 
     async def propose_allocation(

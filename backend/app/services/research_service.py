@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -249,7 +249,7 @@ class ResearchService:
             document_hash=q_hash,
             reporting_period=str(history_to_date or ""),
             published_at=datetime.fromisoformat(quote_data["event_timestamp"]) if quote_data.get("event_timestamp") else None,
-            retrieved_at=datetime.now(timezone.utc),
+            retrieved_at=datetime.now(UTC),
             raw_text=json.dumps({"quote": quote_data, "technicals": tech_dict}, default=str),
             metadata_json={"provider": "NSE_MCP", "data_status": quote_data.get("data_status")},
             chunks_spec=q_chunks,
@@ -306,7 +306,7 @@ class ResearchService:
                 metadata_json={"yf_ticker": fundamentals.yf_ticker, "currency": fundamentals.currency},
                 chunks_spec=q_chunks,
             )
-            for row, ev_dto in zip(fundamentals.quarterly_rows, created_q):
+            for row, ev_dto in zip(fundamentals.quarterly_rows, created_q, strict=False):
                 fund_ev_by_period[row.period_end] = ev_dto.evidence_code
 
         annual_ev_codes: list[str] = []
@@ -336,7 +336,7 @@ class ResearchService:
                 reliability_tier="verified_secondary",
                 title=f"{company_name} ({sym}) Annual Financial Statements",
                 document_url=fundamentals.source_url,
-                document_hash=hashlib.sha256(f"annual|{fundamentals.document_hash}".encode("utf-8")).hexdigest(),
+                document_hash=hashlib.sha256(f"annual|{fundamentals.document_hash}".encode()).hexdigest(),
                 reporting_period=fundamentals.annual_rows[0].period_end,
                 published_at=None,
                 retrieved_at=fundamentals.retrieved_at,
@@ -427,7 +427,7 @@ class ResearchService:
                 document_hash=ca_hash,
                 reporting_period=corp_actions[0].get("ex_date"),
                 published_at=None,
-                retrieved_at=datetime.now(timezone.utc),
+                retrieved_at=datetime.now(UTC),
                 raw_text=json.dumps(corp_actions[:8]),
                 metadata_json={"count": len(corp_actions)},
                 chunks_spec=ca_chunks,
@@ -559,10 +559,14 @@ class ResearchService:
         filing_score, filing_sent_items = analyze_filing_sentiment(filing_sentiment_inputs)
         multi_sentiment: MultiSourceSentimentSummary = combine_multi_source_sentiment(sentiment_summary, filing_score, filing_sent_items)
 
-        for sent_item in [*sentiment_summary.articles, *filing_sent_items]:
-            if sent_item.evidence_id and sent_item.evidence_id in evidence_by_code:
-                evidence_by_code[sent_item.evidence_id].structured_data["sentiment_score"] = sent_item.score
-                evidence_by_code[sent_item.evidence_id].structured_data["sentiment_label"] = sent_item.label
+        for art_item in sentiment_summary.articles:
+            if art_item.evidence_id and art_item.evidence_id in evidence_by_code:
+                evidence_by_code[art_item.evidence_id].structured_data["sentiment_score"] = art_item.score
+                evidence_by_code[art_item.evidence_id].structured_data["sentiment_label"] = art_item.label
+        for fil_item in filing_sent_items:
+            if fil_item.evidence_id and fil_item.evidence_id in evidence_by_code:
+                evidence_by_code[fil_item.evidence_id].structured_data["sentiment_score"] = fil_item.score
+                evidence_by_code[fil_item.evidence_id].structured_data["sentiment_label"] = fil_item.label
 
         candidates = self._build_claim_candidates(
             sym=sym, company_name=company_name, quote_data=quote_data, quote_ev_code=quote_ev_code, technicals=technicals, fundamentals=fundamentals,
@@ -587,10 +591,13 @@ class ResearchService:
         }
         run.derived_metrics_json = [c.model_dump(mode="json") for c in validated_claims if c.claim_type == "derived"]
         run.validation_summary_json = validation_summary.model_dump(mode="json")
-        run.completed_at = datetime.now(timezone.utc)
+        run.completed_at = datetime.now(UTC)
         db.add(AuditLog(event_type="phase2_research_completed", severity="info", actor="research_service", symbol=sym, message=f"Phase 2 research completed for {sym}: {validation_summary.verified_count}/{validation_summary.total_claims} claims verified.", details={"run_id": str(run.id), "evidence_count": len(evidence_by_code)}))
         await db.commit()
-        return await self.get_research_run(db, run.id)
+        hydrated = await self.get_research_run(db, run.id)
+        if hydrated is None:
+            raise RuntimeError(f"Failed to reload committed ResearchRun '{run.id}'")
+        return hydrated
 
     def _build_price_and_technical_claims(
         self,

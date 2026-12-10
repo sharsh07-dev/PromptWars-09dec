@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -174,6 +174,7 @@ class MarketService:
             for c in series.candles
         ]
         dialect_name = db.bind.dialect.name if db.bind else "postgresql"
+        stmt: Any
         if dialect_name == "sqlite":
             sq_stmt = sqlite_insert(HistoricalPrice).values(rows)
             stmt = sq_stmt.on_conflict_do_update(
@@ -294,11 +295,11 @@ class MarketService:
         gainers, losers, movers_updated_at = movers_res
 
         return {
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "fetched_at": datetime.now(UTC).isoformat(),
             "provider": "NSE_MCP",
             "indices": [i.model_dump(mode="json") for i in indices],
             "breadth": breadth.model_dump(mode="json") if isinstance(breadth, MarketBreadth) else None,
             "gainers": [g.model_dump(mode="json") for g in gainers],
-            "losers": [l.model_dump(mode="json") for l in losers],
+            "losers": [loser.model_dump(mode="json") for loser in losers],
             "movers_updated_at": movers_updated_at.isoformat() if movers_updated_at else None,
         }

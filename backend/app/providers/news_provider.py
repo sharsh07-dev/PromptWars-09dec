@@ -3,7 +3,7 @@ import hashlib
 import logging
 import re
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote_plus, urlparse
 
@@ -125,9 +125,8 @@ class NewsProvider:
             if not url or not title:
                 continue
             domain = str(art.get("domain") or urlparse(url).netloc or "gdelt").lower()
-            pub = str(art.get("sourcecountry") or domain)
             snippet = title
-            digest = hashlib.sha256(f"{url}|{title}".encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(f"{url}|{title}".encode()).hexdigest()
             articles.append(
                 NewsArticleRecord(
                     title=title,
@@ -180,7 +179,7 @@ class NewsProvider:
                 if publisher and raw_title.endswith(f" - {publisher}"):
                     title = raw_title[: -len(f" - {publisher}")].strip()
                 snippet = desc if desc and len(desc) > len(title) else title
-                digest = hashlib.sha256(f"{link}|{title}".encode("utf-8")).hexdigest()
+                digest = hashlib.sha256(f"{link}|{title}".encode()).hexdigest()
                 articles.append(
                     NewsArticleRecord(
                         title=title,
@@ -221,7 +220,7 @@ class NewsProvider:
                 continue
             desc = _clean_html(item.findtext("description")) or title
             domain = urlparse(link).netloc.lower() or "finance.yahoo.com"
-            digest = hashlib.sha256(f"{link}|{title}".encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(f"{link}|{title}".encode()).hexdigest()
             articles.append(
                 NewsArticleRecord(
                     title=title,
@@ -256,7 +255,7 @@ class NewsProvider:
             snippet = _clean_html(content.get("summary") or content.get("description")) or title
             pub_raw = content.get("pubDate")
             domain = urlparse(link).netloc.lower() or "finance.yahoo.com"
-            digest = hashlib.sha256(f"{link}|{title}".encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(f"{link}|{title}".encode()).hexdigest()
             articles.append(
                 NewsArticleRecord(
                     title=title,
@@ -276,7 +275,7 @@ class NewsProvider:
         """Fetch, deduplicate, and cluster company news across GDELT, Google RSS, Yahoo, and yfinance."""
         sym = symbol.strip().upper()
         search_term = (company_name or sym).replace("Limited", "").replace("Ltd.", "").strip() or sym
-        retrieved_at = datetime.now(timezone.utc)
+        retrieved_at = datetime.now(UTC)
 
         gdelt_res, google_res, yahoo_res, yf_res = await asyncio.gather(
             self._fetch_gdelt(search_term, retrieved_at),

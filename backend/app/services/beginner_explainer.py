@@ -334,18 +334,8 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
         assumptions_and_opinions=assumptions_and_opinions,
     )
 
-    translation_kwargs = {
-        "company_name": company_name,
-        "sym": sym,
-        "last_px": float(last_px) if last_px is not None else None,
-        "pct_chg": float(pct_chg) if pct_chg is not None else None,
-        "rev_pct": rev_pct,
-        "op_margin": op_margin,
-        "rel_3m": rel_3m_f,
-        "ann_vol": ann_vol_f,
-        "article_count": art_count,
-        "sent_label": sent_label,
-    }
+    last_px_f = float(last_px) if last_px is not None else None
+    pct_chg_f = float(pct_chg) if pct_chg is not None else None
     return BeginnerExplanation(
         headline=(
             f"Plain-English Summary for {company_name} ({sym}): "
@@ -359,7 +349,29 @@ def build_beginner_explanation(run_data: dict[str, Any]) -> BeginnerExplanation:
         assumptions_and_opinions=assumptions_and_opinions[:5],
         glossary=DEFAULT_GLOSSARY,
         translations={
-            "hi": _build_hindi_translation(**translation_kwargs),
-            "mr": _build_marathi_translation(**translation_kwargs),
+            "hi": _build_hindi_translation(
+                company_name=company_name,
+                sym=sym,
+                last_px=last_px_f,
+                pct_chg=pct_chg_f,
+                rev_pct=rev_pct,
+                op_margin=op_margin,
+                rel_3m=rel_3m_f,
+                ann_vol=ann_vol_f,
+                article_count=art_count,
+                sent_label=sent_label,
+            ),
+            "mr": _build_marathi_translation(
+                company_name=company_name,
+                sym=sym,
+                last_px=last_px_f,
+                pct_chg=pct_chg_f,
+                rev_pct=rev_pct,
+                op_margin=op_margin,
+                rel_3m=rel_3m_f,
+                ann_vol=ann_vol_f,
+                article_count=art_count,
+                sent_label=sent_label,
+            ),
         },
     )

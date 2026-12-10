@@ -245,7 +245,7 @@ export function MarketShockArenaPanel() {
 
       {/* Auditable Shock Event Report */}
       {displayedShock && (
-        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs space-y-4">
+        <div className="min-w-0 rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -288,7 +288,7 @@ export function MarketShockArenaPanel() {
 
           {/* 5-Point Verification + Agent/Portfolio Reaction */}
           <div className="grid gap-4 lg:grid-cols-2 text-xs">
-            <div className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 space-y-2.5">
+            <div className="min-w-0 rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 space-y-2.5">
               <h4 className="font-extrabold text-[#111111]">5-Point Verification &amp; Corroboration</h4>
               <p className="text-[#595959]">{displayedShock.corroboration.reasoning}</p>
               <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] font-semibold text-[#111111]">
@@ -323,7 +323,7 @@ export function MarketShockArenaPanel() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 space-y-2">
+            <div className="min-w-0 rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 space-y-2 break-words">
               <h4 className="font-extrabold text-[#111111]">Agent, Judge &amp; Portfolio Impact</h4>
               <p className="text-[#111111] font-bold">{displayedShock.agent_response.judge_decision}</p>
               <p className="text-[#5D6E1E]">
@@ -356,7 +356,7 @@ export function MarketShockArenaPanel() {
 
       {/* History + Audit Log */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
+        <div className="min-w-0 rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
           <h3 className="mb-3 text-sm font-extrabold text-[#111111]">
             Recent Shock Tests ({shocksQuery.data?.length ?? 0})
           </h3>
@@ -382,15 +382,20 @@ export function MarketShockArenaPanel() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
+        <div className="min-w-0 rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
           <h3 className="mb-3 text-sm font-extrabold text-[#111111]">
             Security &amp; System Audit Trail
           </h3>
-          <div className="max-h-72 space-y-2 overflow-y-auto pr-1 text-xs">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Security and system audit trail"
+            className="max-h-72 space-y-2 overflow-y-auto pr-1 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
+          >
             {(auditLogsQuery.data ?? []).slice(0, 15).map((log) => (
-              <div key={log.id} className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] font-bold text-[#5D6E1E]">{log.event_type}</span>
+              <div key={log.id} className="min-w-0 rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 break-all font-mono text-[11px] font-bold text-[#5D6E1E]">{log.event_type}</span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${log.severity === "critical"
                       ? "bg-[#FEE2E2] text-[#B91C1C]"
@@ -402,7 +407,7 @@ export function MarketShockArenaPanel() {
                     {log.severity}
                   </span>
                 </div>
-                <p className="mt-1 text-[#111111]">{log.message}</p>
+                <p className="mt-1 break-words text-[#111111]">{log.message}</p>
               </div>
             ))}
           </div>

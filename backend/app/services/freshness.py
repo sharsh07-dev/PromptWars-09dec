@@ -1,4 +1,4 @@
-from datetime import datetime, time, timezone
+from datetime import UTC, datetime, time
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
@@ -16,10 +16,10 @@ def parse_rss_datetime(raw: str | None, *, default_ist: bool = False) -> datetim
     text = raw.strip()
     try:
         dt = parsedate_to_datetime(text)
-        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
     except Exception:
         pass
-    tz = IST if default_ist else timezone.utc
+    tz = IST if default_ist else UTC
     for fmt in (
         "%Y%m%dT%H%M%SZ",
         "%Y-%m-%dT%H:%M:%SZ",
@@ -28,7 +28,7 @@ def parse_rss_datetime(raw: str | None, *, default_ist: bool = False) -> datetim
         "%Y-%m-%d %H:%M:%S",
     ):
         try:
-            return datetime.strptime(text, fmt).replace(tzinfo=tz).astimezone(timezone.utc)
+            return datetime.strptime(text, fmt).replace(tzinfo=tz).astimezone(UTC)
         except ValueError:
             continue
     return None
@@ -58,14 +58,14 @@ def parse_nse_timestamp(raw: str | None) -> datetime | None:
                 normalized = f"{head}.{tail[:6]}"
         try:
             dt = datetime.fromisoformat(normalized)
-            return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
         except ValueError:
             pass
 
     for fmt in ("%Y-%m-%d %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%d-%b-%Y %H:%M", "%Y-%m-%d"):
         try:
             dt = datetime.strptime(text, fmt)
-            return dt.replace(tzinfo=IST).astimezone(timezone.utc)
+            return dt.replace(tzinfo=IST).astimezone(UTC)
         except ValueError:
             continue
     return None
@@ -73,7 +73,7 @@ def parse_nse_timestamp(raw: str | None) -> datetime | None:
 
 def is_nse_market_open(now_utc: datetime | None = None) -> bool:
     """Return True when `now_utc` falls inside NSE cash market IST trading hours."""
-    current_ist = (now_utc or datetime.now(timezone.utc)).astimezone(IST)
+    current_ist = (now_utc or datetime.now(UTC)).astimezone(IST)
     if current_ist.weekday() >= 5:
         return False
     return NSE_OPEN <= current_ist.time() <= NSE_CLOSE

@@ -5,8 +5,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
 from app.db.models import AuditLog
+from app.db.session import get_db
 from app.services.debate_service import DebateService
 from app.services.guardrails import FinancialGuardrailService
 from app.services.research_service import ResearchService
@@ -105,7 +105,7 @@ async def get_research_claims(
     run = await service.get_research_run(db, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Research run '{run_id}' not found.")
-    return run["claims"]
+    return list(run["claims"])
 
 
 @router.get("/runs/{run_id}/evidence")
@@ -120,7 +120,7 @@ async def search_run_evidence(
         run = await service.get_research_run(db, run_id)
         if run is None:
             raise HTTPException(status_code=404, detail=f"Research run '{run_id}' not found.")
-        return run["evidence"]
+        return list(run["evidence"])
     return await service.search_run_evidence(db, run_id, q.strip())
 
 

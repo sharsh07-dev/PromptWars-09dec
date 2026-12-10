@@ -29,7 +29,7 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     """Compute dot-product similarity between equal-length L2-normalized embeddings."""
     if not a or not b or len(a) != len(b):
         return 0.0
-    return sum(x * y for x, y in zip(a, b))
+    return sum(x * y for x, y in zip(a, b, strict=True))
 
 
 class CitationLink(BaseModel):

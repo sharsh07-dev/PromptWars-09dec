@@ -1,8 +1,8 @@
 import asyncio
 import json
 import logging
-from datetime import date, datetime, timezone
-from typing import Any
+from datetime import UTC, date, datetime
+from typing import Any, cast
 
 import httpx
 
@@ -84,7 +84,7 @@ class NSEMarketDataProvider(MarketDataProvider):
                     content = result.get("content") or []
                     if not content or "text" not in content[0]:
                         raise MCPClientError(f"Empty content from {tool_name}")
-                    return json.loads(content[0]["text"])
+                    return cast(dict[str, Any], json.loads(content[0]["text"]))
                 except (httpx.HTTPError, json.JSONDecodeError, MCPClientError) as exc:
                     last_err = exc
                     if attempt < 2:
@@ -96,10 +96,10 @@ class NSEMarketDataProvider(MarketDataProvider):
         """Dynamically resolve company names (e.g., 'Infosys') to NSE symbols without hardcoded lists."""
         cache_key = f"meta:{query.strip().lower()}"
         cached = self._cache_get(cache_key, ttl_sec=300.0)
-        if cached is not None:
-            return cached
+        if isinstance(cached, list):
+            return cast(list[dict[str, str | None]], cached)
         headers = {"User-Agent": "SignalDesk/0.1"}
-        params = {"q": query, "quotesCount": 8, "newsCount": 0}
+        params: dict[str, str | int] = {"q": query, "quotesCount": 8, "newsCount": 0}
         try:
             async with httpx.AsyncClient(timeout=6.0) as client:
                 resp = await client.get(self.YAHOO_SEARCH_URL, params=params, headers=headers)
@@ -260,7 +260,7 @@ class NSEMarketDataProvider(MarketDataProvider):
     async def get_quote(self, symbol: str) -> MarketQuote:
         """Fetch near-real-time NSE quote with explicit staleness evaluation."""
         sym = symbol.strip().upper()
-        fetched_at = datetime.now(timezone.utc)
+        fetched_at = datetime.now(UTC)
         try:
             payload = await self._call_mcp_tool(
                 self.settings.nse_cmmkt_mcp_url,
@@ -341,7 +341,7 @@ class NSEMarketDataProvider(MarketDataProvider):
     async def get_history(self, symbol: str, months: int = 6, end_date: str = "") -> HistoricalSeries:
         """Fetch paginated daily OHLCV history up to 24 months and clean chronologically."""
         sym = symbol.strip().upper()
-        fetched_at = datetime.now(timezone.utc)
+        fetched_at = datetime.now(UTC)
         bounded_months = max(1, min(months, 24))
         max_chunks = max(1, (bounded_months + 2) // 3)
         try:
@@ -423,8 +423,8 @@ class NSEMarketDataProvider(MarketDataProvider):
         """Fetch cached 18-month benchmark index close history from NSE Bhavcopy MCP."""
         cache_key = f"idx_hist:{index_name}:{months}"
         cached = self._cache_get(cache_key, ttl_sec=600.0)
-        if cached is not None:
-            return cached
+        if isinstance(cached, list):
+            return cast(list[dict[str, Any]], cached)
         bounded_months = max(1, min(months, 24))
         max_chunks = max(1, (bounded_months + 11) // 12)
         rows_by_date: dict[str, dict[str, Any]] = {}
@@ -455,7 +455,7 @@ class NSEMarketDataProvider(MarketDataProvider):
 
     async def get_index_data(self, index_name: str = "NIFTY 50") -> IndexQuote | None:
         """Fetch latest quote and intraday range for a single NSE index."""
-        fetched_at = datetime.now(timezone.utc)
+        fetched_at = datetime.now(UTC)
         try:
             payload = await self._call_mcp_tool(
                 self.settings.nse_cmmkt_mcp_url,
@@ -497,7 +497,7 @@ class NSEMarketDataProvider(MarketDataProvider):
 
     async def get_indices(self, group: str = "broad") -> list[IndexQuote]:
         """List latest values for a group of NSE benchmark indices."""
-        fetched_at = datetime.now(timezone.utc)
+        fetched_at = datetime.now(UTC)
         try:
             payload = await self._call_mcp_tool(
                 self.settings.nse_cmmkt_mcp_url,
@@ -513,7 +513,7 @@ class NSEMarketDataProvider(MarketDataProvider):
                 stale_after_seconds=self.settings.quote_stale_after_seconds,
             )
             indices_map = payload.get("indices") or {}
-            items = indices_map.get(group) or next(iter(indices_map.values()), [])
+            items: list[dict[str, Any]] = indices_map.get(group) or next(iter(indices_map.values()), [])
             quotes: list[IndexQuote] = []
             for idx in items[:12]:
                 quotes.append(
@@ -563,7 +563,7 @@ class NSEMarketDataProvider(MarketDataProvider):
 
     async def get_market_breadth(self) -> MarketBreadth | None:
         """Fetch advance/decline breadth metrics across NSE equities."""
-        fetched_at = datetime.now(timezone.utc)
+        fetched_at = datetime.now(UTC)
         try:
             payload = await self._call_mcp_tool(
                 self.settings.nse_bhavcopy_mcp_url,

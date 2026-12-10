@@ -27,6 +27,8 @@ dev = [
   "pytest-cov>=6.0.0",
   "aiosqlite>=0.20.0",
   "respx>=0.21.1",
+  "ruff>=0.9.0",
+  "mypy>=1.14.0",
 ]
 
 [tool.pytest.ini_options]
@@ -48,7 +50,7 @@ line-length = 115
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "B", "UP"]
-ignore = ["E501"]
+ignore = ["E501", "B008"]
 
 [tool.mypy]
 python_version = "3.11"

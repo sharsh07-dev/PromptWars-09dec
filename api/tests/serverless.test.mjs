@@ -48,7 +48,7 @@ function mockReqRes({ method = "GET", url = "/health", headers = {}, body = null
 }
 
 test("serverless /health emits hardened security headers and provider status", async () => {
-  resetRateLimiter();
+  await resetRateLimiter();
   const { req, res, read } = mockReqRes({ method: "GET", url: "/health" });
   await handler(req, res);
   const out = read();
@@ -61,7 +61,7 @@ test("serverless /health emits hardened security headers and provider status", a
 });
 
 test("serverless write rate limiter blocks after 45 requests with 429 and resets", async () => {
-  resetRateLimiter();
+  await resetRateLimiter();
   for (let i = 0; i < 45; i++) {
     const { req, res, read } = mockReqRes({
       method: "POST",
@@ -80,7 +80,7 @@ test("serverless write rate limiter blocks after 45 requests with 429 and resets
   const blocked = read();
   assert.equal(blocked.statusCode, 429);
   assert.equal(blocked.headers["retry-after"], "60");
-  resetRateLimiter();
+  await resetRateLimiter();
 });
 
 test("serverless LLM adapter cascades Gemini <-> Groq bidirectionally", async () => {
@@ -157,7 +157,7 @@ test("serverless engines enforce guardrails, prompt injection detection, and for
 });
 
 test("serverless /api/v1/forecasts/evaluate returns structured resolution summary", async () => {
-  resetRateLimiter();
+  await resetRateLimiter("10.0.0.");
   const { req, res, read } = mockReqRes({ method: "POST", url: "/api/v1/forecasts/evaluate", body: {} });
   await handler(req, res);
   const out = read();
@@ -182,7 +182,7 @@ test("serverless SSRF blocks redirect bypasses, IPv6/RFC1918 ranges, and non-PDF
     globalThis.fetch = prevFetch;
   }
 
-  resetRateLimiter();
+  await resetRateLimiter("10.0.0.");
   const req = new EventEmitter();
   req.method = "POST";
   req.url = "/api/v1/shocks/upload-pdf";

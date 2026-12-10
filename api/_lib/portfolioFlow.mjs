@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import {
   discoverNews,
   fetchAndVerifyPrimaryUrl,
@@ -10,6 +11,7 @@ import {
 } from "./providers.mjs";
 import { verifyRumour } from "./engines.mjs";
 import {
+  DEFAULT_PORTFOLIO_ID,
   executePaperTradeRepo,
   getPortfolioStateRepo,
   resetPortfolioRepo,
@@ -89,6 +91,7 @@ export async function proposeAllocationFlow(body) {
     idempotencyKey: body.idempotency_key || null,
     runId: body.run_id || null,
     quoteCitation,
+    portfolioId: body.portfolio_id || DEFAULT_PORTFOLIO_ID,
     evaluateFn: (bundle) => {
       const summaryBefore = buildPortfolioSummary(bundle);
       const rules = bundle.portfolio.risk_rules;
@@ -190,7 +193,7 @@ export async function proposeAllocationFlow(body) {
 
 export async function stressTestFlow(body) {
   const dropPct = Number(body.market_drop_pct || 10);
-  const store = await getPortfolioStateRepo();
+  const store = await getPortfolioStateRepo({ portfolioId: body.portfolio_id || DEFAULT_PORTFOLIO_ID });
   const base = buildPortfolioSummary(store);
   const stressedPos = store.portfolio.positions.reduce((a, pos) => a + pos.quantity * pos.last_price * (1 - dropPct / 100), 0);
   const stressedEq = Number((store.portfolio.cash_balance + stressedPos).toFixed(2));
@@ -215,9 +218,9 @@ export async function stressTestFlow(body) {
   };
 }
 
-export async function resetPortfolioFlow() {
+export async function resetPortfolioFlow(portfolioId = DEFAULT_PORTFOLIO_ID) {
   const idx = await getIndexQuote("NIFTY 50");
-  const bundle = await resetPortfolioRepo(idx?.last || null);
+  const bundle = await resetPortfolioRepo(idx?.last || null, portfolioId);
   return buildPortfolioSummary(bundle, idx?.last || null);
 }
 
@@ -257,6 +260,73 @@ export async function runShockFlow(body) {
   return shock;
 }
 
+const MAX_INFLATED_PER_STREAM = 4 * 1024 * 1024;
+const MAX_INFLATED_TOTAL = 16 * 1024 * 1024;
+
+function decodePdfStrings(text) {
+  const literals = [];
+  for (const m of text.matchAll(/\(((?:\\.|[^\\)]){4,4000})\)/g)) {
+    literals.push(
+      m[1]
+        .replace(/\\n/g, " ")
+        .replace(/\\r/g, " ")
+        .replace(/\\t/g, " ")
+        .replace(/\\\(/g, "(")
+        .replace(/\\\)/g, ")")
+        .replace(/\\\\/g, "\\")
+    );
+  }
+  const readable = text.match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || [];
+  return [...literals, ...readable].join(" ").replace(/\s+/g, " ").trim();
+}
+
+export function extractTextFromPdfBuffer(pdfBuf) {
+  const buf = Buffer.isBuffer(pdfBuf) ? pdfBuf : Buffer.from(String(pdfBuf || ""), "latin1");
+  const startIdx = buf.indexOf("%PDF-");
+  const slice = startIdx >= 0 ? buf.subarray(startIdx) : buf;
+  const parts = [];
+  let totalInflated = 0;
+
+  let cursor = 0;
+  while (cursor < slice.length && totalInflated < MAX_INFLATED_TOTAL) {
+    const sIdx = slice.indexOf("stream", cursor);
+    if (sIdx < 0) break;
+    let dataStart = sIdx + 6;
+    if (slice[dataStart] === 0x0d && slice[dataStart + 1] === 0x0a) dataStart += 2;
+    else if (slice[dataStart] === 0x0a || slice[dataStart] === 0x0d) dataStart += 1;
+
+    const eIdx = slice.indexOf("endstream", dataStart);
+    if (eIdx < 0) break;
+    let dataEnd = eIdx;
+    if (slice[dataEnd - 2] === 0x0d && slice[dataEnd - 1] === 0x0a) dataEnd -= 2;
+    else if (slice[dataEnd - 1] === 0x0a || slice[dataEnd - 1] === 0x0d) dataEnd -= 1;
+
+    const rawStream = slice.subarray(dataStart, Math.max(dataStart, dataEnd));
+    let inflated = null;
+    for (const inflate of [zlib.inflateSync, zlib.inflateRawSync]) {
+      try {
+        inflated = inflate(rawStream, { maxOutputLength: MAX_INFLATED_PER_STREAM });
+        break;
+      } catch {
+        // Not a valid deflate stream or exceeded cap; try next strategy or fall back to raw
+      }
+    }
+    if (inflated && totalInflated + inflated.length <= MAX_INFLATED_TOTAL) {
+      totalInflated += inflated.length;
+      const txt = decodePdfStrings(inflated.toString("latin1"));
+      if (txt) parts.push(txt);
+    } else if (!inflated) {
+      const txt = decodePdfStrings(rawStream.toString("latin1"));
+      if (txt) parts.push(txt);
+    }
+    cursor = eIdx + 9;
+  }
+
+  const topReadable = (slice.toString("latin1").match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || []).join(" ");
+  if (topReadable) parts.push(topReadable);
+  return parts.join("\n").replace(/\s+/g, " ").trim().slice(0, 200000);
+}
+
 export async function uploadShockPdfFlow(rawBuffer) {
   const buf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(String(rawBuffer || ""), "latin1");
   const rawBody = buf.toString("latin1");
@@ -267,8 +337,8 @@ export async function uploadShockPdfFlow(rawBuffer) {
   const sym = (pickField("symbol") || "INFY").toUpperCase();
   const title = pickField("title") || "Uploaded PDF Shock Scenario";
   const extraText = pickField("input_text");
-  const readable = (rawBody.match(/[A-Za-z0-9.,:;!?\s₹%()-]{12,}/g) || []).join(" ");
-  const combinedText = `${extraText}\n${readable}`.trim();
+  const extractedPdfText = extractTextFromPdfBuffer(buf);
+  const combinedText = `${extraText}\n${extractedPdfText}`.trim();
 
   const [detail, newsRes, filingsRes] = await Promise.all([
     getCompanyDetail(sym),

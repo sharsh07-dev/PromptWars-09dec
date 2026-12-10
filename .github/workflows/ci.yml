@@ -50,6 +50,10 @@ jobs:
           assert not unused, f"Unused imports: {unused}"
           print("AST unused imports: 0")
           PY
+      - name: Run Ruff lint & Mypy static typecheck
+        run: |
+          ruff check app
+          mypy app
       - name: Run pytest suite with coverage gate (>=90%)
         run: pytest -v
 
@@ -96,9 +100,22 @@ jobs:
 
   frontend-tests-and-build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: signaldesk
+          POSTGRES_PASSWORD: signaldesk_test_pw
+          POSTGRES_DB: signaldesk_test
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U signaldesk -d signaldesk_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: "postgresql://signaldesk:signaldesk_test_pw@localhost:5432/signaldesk_test"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -106,11 +123,18 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Install root API & frontend dependencies
+        run: |
+          npm ci
+          cd frontend && npm ci
       - name: Run TypeScript typecheck
-        run: npx tsc --noEmit
+        run: cd frontend && npx tsc --noEmit
       - name: Run Vitest & axe-core WCAG tests
-        run: npm test
+        run: cd frontend && npm test
       - name: Build production bundle
-        run: npm run build
+        run: cd frontend && npm run build
+      - name: Install Playwright Chromium & run Chrome E2E smoke suite
+        run: |
+          cd frontend
+          npx playwright install chromium --with-deps
+          npm run smoke

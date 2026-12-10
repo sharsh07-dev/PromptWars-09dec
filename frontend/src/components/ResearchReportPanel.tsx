@@ -510,7 +510,12 @@ export function ResearchReportPanel() {
                       </span>
                     )}
                   </div>
-                  <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Recent company news articles"
+                    className="max-h-48 space-y-2 overflow-y-auto pr-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
+                  >
                     {sentiment.articles.slice(0, 8).map((art, i) => (
                       <div key={i} className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-2.5">
                         <div className="flex items-start justify-between gap-2">
@@ -576,7 +581,12 @@ export function ResearchReportPanel() {
             </div>
 
             {fundamentals?.quarterly_rows && fundamentals.quarterly_rows.length > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-[#E5E5E5]">
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Quarterly financial statements table"
+                className="overflow-x-auto rounded-xl border border-[#E5E5E5] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
+              >
                 <table className="w-full text-left text-xs">
                   <caption className="sr-only">Quarterly financial statements</caption>
                   <thead className="bg-[#E5E5E5]/60 font-bold text-[#111111]">

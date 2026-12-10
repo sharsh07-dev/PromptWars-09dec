@@ -349,7 +349,12 @@ export function PaperPortfolioPanel() {
             {p.positions.length === 0 ? (
               <p className="text-xs text-[#595959]">No open virtual positions yet. 100% cash.</p>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-[#E5E5E5]">
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Virtual portfolio holdings table"
+                className="overflow-x-auto rounded-xl border border-[#E5E5E5] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
+              >
                 <table className="w-full text-left text-xs">
                   <caption className="sr-only">Virtual portfolio holdings and unrealized profit and loss</caption>
                   <thead className="bg-[#E5E5E5]/60 font-bold text-[#111111]">

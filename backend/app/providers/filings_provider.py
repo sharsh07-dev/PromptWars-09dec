@@ -4,12 +4,12 @@ import logging
 import math
 import re
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin
 
-import pymupdf  # PyMuPDF
 import httpx
+import pymupdf  # PyMuPDF
 import yfinance as yf
 from pydantic import BaseModel, Field
 
@@ -197,7 +197,7 @@ class FilingsProvider:
     ) -> tuple[list[FilingDocumentRecord], str]:
         """Discover and parse NSE RSS announcements and financial-results PDFs for a symbol."""
         sym = symbol.strip().upper()
-        retrieved_at = datetime.now(timezone.utc)
+        retrieved_at = datetime.now(UTC)
 
         # Build strict matching patterns for symbol and core company name words
         name_core = ""
@@ -292,7 +292,7 @@ class FilingsProvider:
 
             # Fallback to RSS metadata summary if URL is non-PDF or blocked
             text_excerpt = desc or title
-            doc_hash = hashlib.sha256(f"{url}|{text_excerpt}".encode("utf-8")).hexdigest()
+            doc_hash = hashlib.sha256(f"{url}|{text_excerpt}".encode()).hexdigest()
             filings.append(
                 FilingDocumentRecord(
                     symbol=sym,
@@ -314,7 +314,7 @@ class FilingsProvider:
     def _fetch_yfinance_sync(self, symbol: str) -> FundamentalsPackage:
         sym = symbol.strip().upper()
         yf_ticker = f"{sym}.NS"
-        retrieved_at = datetime.now(timezone.utc)
+        retrieved_at = datetime.now(UTC)
         source_url = f"https://finance.yahoo.com/quote/{yf_ticker}/financials"
 
         try:
@@ -419,7 +419,7 @@ class FilingsProvider:
                 source_url=source_url,
                 retrieved_at=retrieved_at,
                 data_status="unavailable",
-                document_hash=hashlib.sha256(f"{yf_ticker}|error".encode("utf-8")).hexdigest(),
+                document_hash=hashlib.sha256(f"{yf_ticker}|error".encode()).hexdigest(),
                 error_message=str(exc),
             )
 
@@ -443,7 +443,7 @@ class FilingsProvider:
             "WNS": "WNS",
         }
         target_ticker = adr_map.get(sym, sym)
-        retrieved_at = datetime.now(timezone.utc)
+        retrieved_at = datetime.now(UTC)
         headers = {"User-Agent": self.settings.sec_user_agent, "Accept": "application/json"}
 
         try:
@@ -485,7 +485,7 @@ class FilingsProvider:
 
         filings: list[FilingDocumentRecord] = []
         cik_int = str(int(matched_cik))
-        for form, fdate, acc, pdoc, desc in zip(forms, dates, acc_nums, prim_docs, descs):
+        for form, fdate, acc, pdoc, desc in zip(forms, dates, acc_nums, prim_docs, descs, strict=False):
             if str(form).upper() not in {"20-F", "6-K", "10-K", "10-Q"}:
                 continue
             acc_no_dash = str(acc).replace("-", "")
@@ -494,7 +494,7 @@ class FilingsProvider:
             scan = SecurityGuard.scan_and_sanitize(excerpt)
             pub_dt = None
             try:
-                pub_dt = datetime.strptime(str(fdate), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                pub_dt = datetime.strptime(str(fdate), "%Y-%m-%d").replace(tzinfo=UTC)
             except ValueError:
                 pass
             filings.append(
@@ -504,7 +504,7 @@ class FilingsProvider:
                     source_type="sec_filing",
                     title=f"SEC Form {form} ({fdate}) — {desc or matched_title}",
                     document_url=doc_url,
-                    document_hash=hashlib.sha256(f"{doc_url}|{fdate}|{form}".encode("utf-8")).hexdigest(),
+                    document_hash=hashlib.sha256(f"{doc_url}|{fdate}|{form}".encode()).hexdigest(),
                     published_at=pub_dt,
                     retrieved_at=retrieved_at,
                     page_count=1,
@@ -525,7 +525,7 @@ class FilingsProvider:
 
     async def fetch_regulatory_press_releases(self, max_items: int = 12) -> tuple[list[FilingDocumentRecord], dict[str, str]]:
         """Fetch official RBI press releases and SEBI announcements for macro/fraud primary verification."""
-        retrieved_at = datetime.now(timezone.utc)
+        retrieved_at = datetime.now(UTC)
         records: list[FilingDocumentRecord] = []
         statuses: dict[str, str] = {}
 
@@ -534,7 +534,7 @@ class FilingsProvider:
             ("SEBI Official Feed", self.settings.sebi_rss_url, "SEBI"),
         ]
         fetched_feeds = await asyncio.gather(*(self._fetch_xml_items_cached(u) for _, u, _ in feeds))
-        for (publisher, _feed_url, sym_tag), (items, err) in zip(feeds, fetched_feeds):
+        for (publisher, _feed_url, sym_tag), (items, err) in zip(feeds, fetched_feeds, strict=True):
             if err:
                 statuses[sym_tag] = f"unavailable ({err.split(': ')[-1]})"
                 continue
@@ -555,7 +555,7 @@ class FilingsProvider:
                         source_type="regulatory_release",
                         title=title,
                         document_url=link,
-                        document_hash=hashlib.sha256(f"{link}|{title}".encode("utf-8")).hexdigest(),
+                        document_hash=hashlib.sha256(f"{link}|{title}".encode()).hexdigest(),
                         published_at=parse_rss_datetime(pub_raw, default_ist=True),
                         retrieved_at=retrieved_at,
                         page_count=1,

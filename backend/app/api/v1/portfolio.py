@@ -49,7 +49,7 @@ async def get_portfolio_positions(
 ) -> list[dict]:
     """List current paper portfolio positions with mark-to-market valuations."""
     summary = await service.get_portfolio_summary(db)
-    return summary["positions"]
+    return list(summary["positions"])
 
 
 @router.get("/performance")

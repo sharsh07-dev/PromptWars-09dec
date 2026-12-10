@@ -353,6 +353,27 @@ test("market, news, and filings providers normalize live/mocked payloads and han
     assert.equal((await getQuote("SMESTOCK")).last_price, 220);
     assert.equal((await searchCompanies("SME"))[0].symbol, "SMESTOCK");
     assert.equal((await getStockHistory("SMESTOCK", 6)).trading_days, 2);
+
+    // Partial failures in overview + non-ADR filings + shortName/missing metrics fallback
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes("query1.finance.yahoo.com/v1/finance/search")) return new Response("bad", { status: 500 });
+      if (s.includes("query1.finance.yahoo.com/v10/finance/quoteSummary")) {
+        return new Response(JSON.stringify({ quoteSummary: { result: [{ price: { shortName: "Reliance" } }] } }), { status: 200 });
+      }
+      if (s.includes("Online_announcements.xml")) return new Response("down", { status: 502 });
+      const rpc = JSON.parse(String(init?.body || "{}"));
+      if (rpc.params?.name === "cm_get_live_indices") return mcpOk({ indices: { other: [{ indexName: "NIFTY MIDCAP" }] } });
+      return new Response("err", { status: 500 });
+    };
+    const partialOv = await getMarketOverview();
+    assert.equal(partialOv.indices[0].index_name, "NIFTY MIDCAP");
+    assert.equal(partialOv.breadth, null);
+    const relFund = await fetchFundamentals("RELIANCE");
+    assert.equal(relFund.company_name, "Reliance");
+    assert.equal(relFund.data_status, "unavailable");
+    const relFilings = await fetchFilingsAndSec("RELIANCE");
+    assert.match(relFilings.feed_status, /degraded/);
   } finally {
     globalThis.fetch = prevFetch;
   }

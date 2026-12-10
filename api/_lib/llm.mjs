@@ -2,6 +2,8 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const GROK_MODEL = process.env.GROK_MODEL || "grok-3-mini";
 const OPENAI_MODEL = process.env.LLM_MODEL || "gpt-4o-mini";
+const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS || 4500);
+const MAX_OUTPUT_TOKENS = 750;
 
 function getEffectiveGroqKey() {
   if (process.env.GROQ_API_KEY) return process.env.GROQ_API_KEY;
@@ -44,15 +46,17 @@ async function callGemini(systemPrompt, userPayload) {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: "user", parts: [{ text: userPayload }] }],
-      generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
+      generationConfig: { temperature: 0.2, maxOutputTokens: MAX_OUTPUT_TOKENS, responseMimeType: "application/json" },
     }),
   });
   if (!res.ok) {
-    throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    const err = new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    err.noRetry = true;
+    throw err;
   }
   const data = await res.json();
   const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -64,10 +68,11 @@ async function callOpenAICompat(url, key, model, systemPrompt, userPayload) {
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
     body: JSON.stringify({
       model,
       temperature: 0.2,
+      max_tokens: MAX_OUTPUT_TOKENS,
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: systemPrompt },
@@ -76,7 +81,9 @@ async function callOpenAICompat(url, key, model, systemPrompt, userPayload) {
     }),
   });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    const err = new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    err.noRetry = true;
+    throw err;
   }
   const data = await res.json();
   const txt = data?.choices?.[0]?.message?.content;
@@ -133,6 +140,7 @@ export async function generateStructuredJson({ systemPrompt, userPayload }) {
         return { data: parsed, provider, model_info: modelName, fallback_errors: errors };
       } catch (err) {
         errors.push(`${provider}#${attempt + 1}: ${err?.message || err}`);
+        if (err?.noRetry || err?.name === "TimeoutError" || err?.name === "AbortError") break;
       }
     }
   }

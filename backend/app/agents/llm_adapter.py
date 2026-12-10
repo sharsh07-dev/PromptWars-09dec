@@ -144,9 +144,9 @@ class ProviderIndependentLLMAdapter:
                         parsed = schema.model_validate_json(cleaned)
                         model_id = f"{provider}:{self._provider_model_name(provider)}"
                         if hasattr(parsed, "model_info"):
-                            setattr(parsed, "model_info", model_id)
+                            parsed.model_info = model_id
                         if hasattr(parsed, "execution_mode"):
-                            setattr(parsed, "execution_mode", "llm")
+                            parsed.execution_mode = "llm"
                         self.last_used_provider = provider
                         self.last_used_model = self._provider_model_name(provider)
                         if self.fallback_errors:

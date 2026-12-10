@@ -35,9 +35,10 @@ async def fetch_price_technicals(provider: NSEMarketDataProvider, symbol: str) -
     )
     volume_task = provider._call_mcp_tool(url, "get_volume_analysis", {"symbol": sym, "days": 20})
 
-    sma20, sma50, vol, vs_idx, vol_an = await asyncio.gather(
+    gathered: list[Any] = await asyncio.gather(
         sma20_task, sma50_task, vol_task, vs_idx_task, volume_task, return_exceptions=True
     )
+    sma20, sma50, vol, vs_idx, vol_an = gathered
 
     def _pick_scalar(val: Any, *keys: str) -> float | None:
         if isinstance(val, (int, float)) and not isinstance(val, bool):

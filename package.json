@@ -6,7 +6,7 @@
   "scripts": {
     "migrate": "node migrations/run.mjs",
     "test:api": "node --test api/tests/*.test.mjs",
-    "test:api:coverage": "npx c8 --all --include='api/**/*.mjs' --exclude='api/tests/**' --check-coverage --lines 95 --functions 100 --branches 65 --reporter=text node --test api/tests/*.test.mjs"
+    "test:api:coverage": "npx c8 --all --include='api/**/*.mjs' --exclude='api/tests/**' --check-coverage --lines 96 --functions 100 --branches 68 --reporter=text node --test api/tests/*.test.mjs"
   },
   "dependencies": {
     "pg": "^8.16.0"

@@ -1,6 +1,6 @@
 import json
 import time
-from typing import Any
+from typing import Any, Literal, cast
 
 from app.agents.llm_adapter import ProviderIndependentLLMAdapter
 from app.agents.schemas import (
@@ -153,7 +153,7 @@ class MultiAgentResearcher:
         else:
             report.execution_mode = "deterministic_no_credentials"
         report.execution_ms = int((time.perf_counter() - t0) * 1000)
-        return report
+        return cast(AgentReport, report)
 
     async def run_bull(self, brief: EvidenceBrief) -> AgentReport:
         """Run the Bull / Growth analyst against the shared EvidenceBrief."""
@@ -191,14 +191,16 @@ class MultiAgentResearcher:
     ) -> JudgeDecision:
         """Synthesize Bull, Bear, and Quant reports into a balanced Consensus Judge decision."""
         t0 = time.perf_counter()
-        compact_report = lambda rep: {
-            "summary": rep.summary[:260],
-            "arguments": [
-                {"claim": a.claim[:160], "evidence_ids": a.evidence_ids[:4], "confidence": a.confidence}
-                for a in rep.arguments[:5]
-            ],
-            "risks_acknowledged": rep.risks_acknowledged[:3],
-        }
+
+        def compact_report(rep: AgentReport) -> dict[str, Any]:
+            return {
+                "summary": rep.summary[:260],
+                "arguments": [
+                    {"claim": a.claim[:160], "evidence_ids": a.evidence_ids[:4], "confidence": a.confidence}
+                    for a in rep.arguments[:5]
+                ],
+                "risks_acknowledged": rep.risks_acknowledged[:3],
+            }
         payload = {
             "symbol": brief.symbol,
             "valid_evidence_codes": [ev.get("evidence_code") for ev in (brief.evidence_records or [])[:15]],
@@ -719,7 +721,7 @@ class MultiAgentResearcher:
                     challenges.append(f"Unsupported [{rep.role}] claim lacks EV_xxx citation: {arg.claim}")
 
         return JudgeDecision(
-            direction=direction,
+            direction=cast(Literal["BULLISH", "BEARISH", "NEUTRAL"], direction),
             final_thesis=(
                 f"Balanced Verdict ({direction}) for {brief.company_name} ({brief.symbol}): "
                 f"Bull case cites relative performance and fundamentals, while Bear highlights volatility ({ann_vol:.2f}%) "

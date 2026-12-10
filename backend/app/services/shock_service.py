@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import pymupdf
@@ -64,8 +64,8 @@ class MarketShockService:
         if safe_url:
             verified, reason, text = await self.filings_provider.fetch_and_verify_primary_url(safe_url)
             return url_validation, safe_url, verified, reason, text
-        reason = url_validation.reason if (source_url and url_validation) else None
-        return url_validation, None, False, reason, ""
+        block_reason: str | None = url_validation.reason if (source_url and url_validation) else None
+        return url_validation, None, False, block_reason, ""
 
     async def _load_prior_context(
         self,
@@ -232,7 +232,7 @@ class MarketShockService:
             "forecast_after": forecast_after,
         }
         audit_report = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "symbol": sym,
             "shock_type": shock_type,
             "classification": ver.classification,
@@ -312,7 +312,7 @@ class MarketShockService:
                 "gate_summary": result.gate_summary.model_dump(mode="json"),
             },
             debate_status="completed",
-            completed_at=datetime.now(timezone.utc),
+            completed_at=datetime.now(UTC),
         )
         db.add(upd_run)
         await db.flush()
@@ -341,7 +341,7 @@ class MarketShockService:
             title=title,
             document_url=shock_ev_record["document_url"],
             document_hash=hashlib.sha256(f"{upd_run.id}|{ver.security_scan.document_hash}".encode()).hexdigest(),
-            retrieved_at=datetime.now(timezone.utc),
+            retrieved_at=datetime.now(UTC),
             raw_text=ver.security_scan.sanitized_text[:10000],
             status="ingested",
         )
@@ -391,7 +391,7 @@ class MarketShockService:
         baseline_dict: dict[str, Any],
     ) -> tuple[MultiAgentDebateResult, str | None, dict[str, Any] | None]:
         """Execute LangGraph Bull/Bear/Quant/Judge reassessment on sanitized shock evidence; persist updated run & forecast if confirmed."""
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         ev_records = list(baseline_dict.get("evidence") or [])
         verified_claims = [c for c in (baseline_dict.get("claims") or []) if c.get("verification_status") == "VERIFIED"]
 

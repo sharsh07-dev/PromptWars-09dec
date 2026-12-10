@@ -14,7 +14,7 @@ function resolveConnectionString(explicitUrl) {
   return raw.replace("postgresql+asyncpg://", "postgresql://").replace("postgresql+psycopg://", "postgresql://");
 }
 
-export async function runMigrations({ databaseUrl, pool } = {}) {
+export async function runMigrations({ databaseUrl, pool, force = false } = {}) {
   const ownPool = !pool;
   const activePool = pool || new pg.Pool({ connectionString: resolveConnectionString(databaseUrl) });
   try {
@@ -26,6 +26,19 @@ export async function runMigrations({ databaseUrl, pool } = {}) {
       const fullPath = path.join(__dirname, file);
       const sql = await fs.readFile(fullPath, "utf8");
       const checksum = crypto.createHash("sha256").update(sql).digest("hex");
+
+      if (!force) {
+        try {
+          const cur = await activePool.query(`SELECT checksum FROM schema_migrations WHERE version = $1`, [file]);
+          if (cur.rows?.[0]?.checksum === checksum) {
+            applied.push({ version: file, checksum, skipped: true });
+            continue;
+          }
+        } catch {
+          // schema_migrations not created yet; apply full migration under advisory lock
+        }
+      }
+
       const client = await activePool.connect();
       try {
         await client.query("BEGIN");

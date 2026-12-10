@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -33,7 +33,7 @@ class ForecastService:
         comp: ForecastComputationResult,
     ) -> dict[str, Any]:
         """Persist SHA-256 hashed NSE MCP dataset evidence for an immutable forecast."""
-        retrieved_at = datetime.now(timezone.utc)
+        retrieved_at = datetime.now(UTC)
         src_res = await db.execute(
             select(Source).where(
                 Source.source_type == "market_data",
@@ -284,14 +284,16 @@ class ForecastService:
             live_hit_rate = round(hits / len(resolved), 4)
 
         wf_briers = [
-            float(f.walkforward_metrics_json["brier_score"])
+            float(wf["brier_score"])
             for f in calibrated_all
-            if "brier_score" in (f.walkforward_metrics_json or {})
+            for wf in [f.walkforward_metrics_json]
+            if isinstance(wf, dict) and "brier_score" in wf
         ]
         wf_hits = [
-            float(f.walkforward_metrics_json["hit_rate"])
+            float(wf["hit_rate"])
             for f in calibrated_all
-            if "hit_rate" in (f.walkforward_metrics_json or {})
+            for wf in [f.walkforward_metrics_json]
+            if isinstance(wf, dict) and "hit_rate" in wf
         ]
 
         return {
@@ -302,7 +304,7 @@ class ForecastService:
             "live_hit_rate": live_hit_rate,
             "avg_walkforward_brier_score": round(sum(wf_briers) / len(wf_briers), 4) if wf_briers else None,
             "avg_walkforward_hit_rate": round(sum(wf_hits) / len(wf_hits), 4) if wf_hits else None,
-            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "checked_at": datetime.now(UTC).isoformat(),
         }
 
     async def evaluate_matured_forecasts(self, db: AsyncSession) -> dict[str, Any]:
@@ -355,7 +357,7 @@ class ForecastService:
             f.actual_benchmark_return_pct = round(bench_ret, 2)
             f.actual_excess_return_pct = round(excess_ret, 2)
             f.outcome_status = "resolved_outperformed" if excess_ret > 0 else "resolved_underperformed"
-            f.resolved_at = datetime.now(timezone.utc)
+            f.resolved_at = datetime.now(UTC)
             resolved_ids.append(str(f.id))
 
         if resolved_ids:

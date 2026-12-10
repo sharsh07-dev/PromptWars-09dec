@@ -258,6 +258,12 @@ export async function runDebateFlow(runId) {
   const run = await getResearchRunRepo(runId);
   if (!run) return null;
 
+  // Prefetch 18M stock & benchmark OHLCV in parallel with LLM agent reasoning to slash debate wall-clock latency
+  const historyPromise = Promise.all([
+    getStockHistory(run.symbol, 18),
+    getIndexHistory("NIFTY 50", 18),
+  ]).catch(() => null);
+
   const tech = run.market_summary?.technicals || {};
   const quote = run.market_summary?.quote || {};
   const sent = run.news_sentiment?.sentiment || {};
@@ -428,7 +434,8 @@ export async function runDebateFlow(runId) {
   const halluCount = allArgs.length - verifiedCount;
   if (halluCount > 0) judge.rejected_claims = allArgs.filter((a) => a.is_hallucination).map((a) => `HALLUCINATION: ${a.claim}`);
 
-  const forecast = await commitForecastFlow(run.symbol, runId);
+  const prefetchedHistory = await historyPromise;
+  const forecast = await commitForecastFlow(run.symbol, runId, { prefetchedHistory });
   const debate = {
     run_id: runId,
     symbol: run.symbol,
@@ -451,9 +458,9 @@ export async function runDebateFlow(runId) {
   return debate;
 }
 
-export async function commitForecastFlow(symbol, runId = null, { idempotencyKey = null } = {}) {
+export async function commitForecastFlow(symbol, runId = null, { idempotencyKey = null, prefetchedHistory = null } = {}) {
   const sym = symbol.trim().toUpperCase();
-  const [hist18, idxHist] = await Promise.all([getStockHistory(sym, 18), getIndexHistory("NIFTY 50", 18)]);
+  const [hist18, idxHist] = prefetchedHistory || (await Promise.all([getStockHistory(sym, 18), getIndexHistory("NIFTY 50", 18)]));
   const comp = computeWalkForwardForecast(sym, hist18.candles, idxHist, "NIFTY 50");
   const row = {
     forecast_id: crypto.randomUUID(),

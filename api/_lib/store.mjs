@@ -26,6 +26,37 @@ export function isValidUuid(val) {
   return typeof val === "string" && UUID_RE.test(val.trim());
 }
 
+export function sessionToPortfolioId(sessionKey) {
+  if (!sessionKey || !String(sessionKey).trim()) return DEFAULT_PORTFOLIO_ID;
+  const trimmed = String(sessionKey).trim();
+  if (isValidUuid(trimmed)) return trimmed.toLowerCase();
+  const h = crypto.createHash("sha256").update(`signaldesk-portfolio:${trimmed}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+export function resolvePortfolioContext(req, res = null) {
+  const hdrSession = req?.headers?.["x-signaldesk-session"];
+  if (hdrSession) {
+    const clean = String(hdrSession).trim().slice(0, 128);
+    return { portfolioId: sessionToPortfolioId(clean), sessionId: clean };
+  }
+  const cookieHeader = String(req?.headers?.cookie || "");
+  const m = cookieHeader.match(/(?:^|;\s*)sd_session=([^;\s]+)/);
+  if (m && m[1]) {
+    const clean = decodeURIComponent(m[1]).trim().slice(0, 128);
+    return { portfolioId: sessionToPortfolioId(clean), sessionId: clean };
+  }
+  const isBrowser = Boolean(req?.headers?.["sec-fetch-site"] || String(req?.headers?.["user-agent"] || "").includes("Mozilla"));
+  if (isBrowser && res?.setHeader) {
+    const newSession = crypto.randomUUID();
+    const isHttps = String(req?.headers?.["x-forwarded-proto"] || "") === "https";
+    const secureAttr = isHttps ? "; Secure" : "";
+    res.setHeader("Set-Cookie", `sd_session=${newSession}; Path=/; HttpOnly; SameSite=Lax${secureAttr}`);
+    return { portfolioId: sessionToPortfolioId(newSession), sessionId: newSession };
+  }
+  return { portfolioId: DEFAULT_PORTFOLIO_ID, sessionId: null };
+}
+
 export function getDatabaseUrl() {
   const raw = (process.env.DATABASE_URL || process.env.POSTGRES_URL || "").trim();
   if (!raw) return "";
@@ -773,22 +804,24 @@ function hydratePositionRow(r) {
   };
 }
 
-async function ensurePortfolioRow(client, { lock = false } = {}) {
+async function ensurePortfolioRow(client, { lock = false, portfolioId = DEFAULT_PORTFOLIO_ID } = {}) {
+  const pid = isValidUuid(portfolioId) ? portfolioId : DEFAULT_PORTFOLIO_ID;
   const lockClause = lock ? "FOR UPDATE" : "";
-  let res = await client.query(`SELECT * FROM portfolios ORDER BY created_at ASC LIMIT 1 ${lockClause}`);
+  let res = await client.query(`SELECT * FROM portfolios WHERE id = $1 ${lockClause}`, [pid]);
   if (res.rows.length > 0) return res.rows[0];
+  const label = pid === DEFAULT_PORTFOLIO_ID ? "SignalDesk Paper Portfolio" : "SignalDesk Session Paper Portfolio";
   await client.query(
     `INSERT INTO portfolios (id, name, initial_capital, cash_balance, peak_equity, benchmark, risk_rules_json)
-     VALUES ($1, 'SignalDesk Paper Portfolio', 100000, 100000, 100000, 'NIFTY 50', $2::jsonb)
+     VALUES ($1, $2, 100000, 100000, 100000, 'NIFTY 50', $3::jsonb)
      ON CONFLICT (id) DO NOTHING`,
-    [DEFAULT_PORTFOLIO_ID, JSON.stringify(DEFAULT_RISK_RULES)]
+    [pid, label, JSON.stringify(DEFAULT_RISK_RULES)]
   );
-  res = await client.query(`SELECT * FROM portfolios ORDER BY created_at ASC LIMIT 1 ${lockClause}`);
+  res = await client.query(`SELECT * FROM portfolios WHERE id = $1 ${lockClause}`, [pid]);
   return res.rows[0];
 }
 
-async function loadPortfolioBundle(client, { lock = false } = {}) {
-  const p = await ensurePortfolioRow(client, { lock });
+async function loadPortfolioBundle(client, { lock = false, portfolioId = DEFAULT_PORTFOLIO_ID } = {}) {
+  const p = await ensurePortfolioRow(client, { lock, portfolioId });
   const posSql = lock
     ? `SELECT * FROM portfolio_positions WHERE portfolio_id = $1 ORDER BY symbol ASC FOR UPDATE`
     : `SELECT * FROM portfolio_positions WHERE portfolio_id = $1 ORDER BY symbol ASC`;
@@ -814,9 +847,9 @@ async function loadPortfolioBundle(client, { lock = false } = {}) {
   };
 }
 
-export async function getPortfolioStateRepo({ setBenchmarkIfMissing = null } = {}) {
+export async function getPortfolioStateRepo({ setBenchmarkIfMissing = null, portfolioId = DEFAULT_PORTFOLIO_ID } = {}) {
   return withTransaction(async (client) => {
-    const bundle = await loadPortfolioBundle(client, { lock: false });
+    const bundle = await loadPortfolioBundle(client, { lock: false, portfolioId });
     if (!bundle.portfolio.benchmark_start_level && setBenchmarkIfMissing) {
       await client.query(`UPDATE portfolios SET benchmark_start_level = $2, updated_at = NOW() WHERE id = $1`, [
         bundle.portfolio.portfolio_id,
@@ -828,15 +861,23 @@ export async function getPortfolioStateRepo({ setBenchmarkIfMissing = null } = {
   });
 }
 
-export async function executePaperTradeRepo({ idempotencyKey = null, runId = null, quoteCitation = null, evaluateFn }) {
+export async function executePaperTradeRepo({
+  idempotencyKey = null,
+  runId = null,
+  quoteCitation = null,
+  portfolioId = DEFAULT_PORTFOLIO_ID,
+  evaluateFn,
+}) {
   return withTransaction(async (client) => {
+    const pid = isValidUuid(portfolioId) ? portfolioId : DEFAULT_PORTFOLIO_ID;
     if (idempotencyKey) {
-      const existing = await client.query(`SELECT * FROM paper_transactions WHERE idempotency_key = $1 LIMIT 1`, [
-        idempotencyKey,
-      ]);
+      const existing = await client.query(
+        `SELECT * FROM paper_transactions WHERE portfolio_id = $1 AND idempotency_key = $2 LIMIT 1`,
+        [pid, idempotencyKey]
+      );
       if (existing.rows.length > 0) {
         const tx = hydrateTransactionRow(existing.rows[0]);
-        const bundle = await loadPortfolioBundle(client, { lock: false });
+        const bundle = await loadPortfolioBundle(client, { lock: false, portfolioId: pid });
         return {
           duplicate: true,
           validation: {
@@ -857,9 +898,9 @@ export async function executePaperTradeRepo({ idempotencyKey = null, runId = nul
       }
     }
 
-    const bundle = await loadPortfolioBundle(client, { lock: true });
+    const bundle = await loadPortfolioBundle(client, { lock: true, portfolioId: pid });
     const evalRes = evaluateFn(bundle);
-    const portfolioId = bundle.portfolio.portfolio_id;
+    const activePortfolioId = bundle.portfolio.portfolio_id;
     const txId = crypto.randomUUID();
 
     if (evalRes.approved) {
@@ -867,7 +908,7 @@ export async function executePaperTradeRepo({ idempotencyKey = null, runId = nul
         `UPDATE portfolios
          SET cash_balance = $2, peak_equity = GREATEST(peak_equity, $3), updated_at = NOW()
          WHERE id = $1`,
-        [portfolioId, evalRes.nextCashBalance, evalRes.nextPeakEquity]
+        [activePortfolioId, evalRes.nextCashBalance, evalRes.nextPeakEquity]
       );
 
       if (evalRes.positionOp === "upsert") {
@@ -886,7 +927,7 @@ export async function executePaperTradeRepo({ idempotencyKey = null, runId = nul
              updated_at = NOW()`,
           [
             crypto.randomUUID(),
-            portfolioId,
+            activePortfolioId,
             companyId,
             evalRes.symbol,
             evalRes.sector,
@@ -897,7 +938,7 @@ export async function executePaperTradeRepo({ idempotencyKey = null, runId = nul
         );
       } else if (evalRes.positionOp === "delete") {
         await client.query(`DELETE FROM portfolio_positions WHERE portfolio_id = $1 AND symbol = $2`, [
-          portfolioId,
+          activePortfolioId,
           evalRes.symbol,
         ]);
       }
@@ -912,7 +953,7 @@ export async function executePaperTradeRepo({ idempotencyKey = null, runId = nul
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15)`,
       [
         txId,
-        portfolioId,
+        activePortfolioId,
         safeRunId,
         evalRes.symbol,
         evalRes.sector,
@@ -929,7 +970,7 @@ export async function executePaperTradeRepo({ idempotencyKey = null, runId = nul
       ]
     );
 
-    const freshBundle = await loadPortfolioBundle(client, { lock: false });
+    const freshBundle = await loadPortfolioBundle(client, { lock: false, portfolioId: activePortfolioId });
     return {
       duplicate: false,
       validation: {
@@ -950,9 +991,9 @@ export async function executePaperTradeRepo({ idempotencyKey = null, runId = nul
   });
 }
 
-export async function resetPortfolioRepo(benchmarkLevel = null) {
+export async function resetPortfolioRepo(benchmarkLevel = null, portfolioId = DEFAULT_PORTFOLIO_ID) {
   return withTransaction(async (client) => {
-    const p = await ensurePortfolioRow(client, { lock: true });
+    const p = await ensurePortfolioRow(client, { lock: true, portfolioId });
     await client.query(`DELETE FROM portfolio_positions WHERE portfolio_id = $1`, [p.id]);
     await client.query(`DELETE FROM paper_transactions WHERE portfolio_id = $1`, [p.id]);
     await client.query(
@@ -969,7 +1010,7 @@ export async function resetPortfolioRepo(benchmarkLevel = null) {
        VALUES ($1, 'portfolio_reset', 'info', 'paper_portfolio', NULL, 'Paper portfolio reset to initial ₹1,00,000 capital', $2::jsonb)`,
       [crypto.randomUUID(), JSON.stringify({ portfolio_id: p.id, benchmark_start_level: benchmarkLevel })]
     );
-    return loadPortfolioBundle(client, { lock: false });
+    return loadPortfolioBundle(client, { lock: false, portfolioId: p.id });
   });
 }
 
@@ -1177,16 +1218,35 @@ const READ_LIMIT = 180;
 const WRITE_LIMIT = 45;
 const MAX_BUCKETS = 10000;
 
-export function resetRateLimiter() {
-  RATE_BUCKETS.clear();
+export async function resetRateLimiter(ipPrefix = null) {
+  if (!ipPrefix) {
+    RATE_BUCKETS.clear();
+  } else {
+    for (const k of RATE_BUCKETS.keys()) {
+      if (k.startsWith(ipPrefix)) RATE_BUCKETS.delete(k);
+    }
+  }
+  if (isDatabaseConfigured() && !customPool) {
+    try {
+      const pool = getPool();
+      await ensureSchema(pool);
+      if (ipPrefix) {
+        await pool.query(`DELETE FROM api_rate_limits WHERE bucket_key LIKE $1`, [`${ipPrefix}%`]);
+      } else {
+        await pool.query(`DELETE FROM api_rate_limits`);
+      }
+    } catch {
+      // Ignore transient DB errors when resetting rate limiter in tests
+    }
+  }
 }
 
-export function checkRateLimit(req) {
+export async function checkRateLimit(req) {
   const method = (req.method || "GET").toUpperCase();
   const isWrite = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
   const fwd = req.headers?.["x-forwarded-for"];
   const ip = (typeof fwd === "string" ? fwd.split(",")[0].trim() : req.socket?.remoteAddress) || "unknown";
-  const key = `${ip}:${isWrite ? "w" : "r"}`;
+  const key = `${ip}:${isWrite ? "w" : "r"}`.slice(0, 128);
   const limit = isWrite ? WRITE_LIMIT : READ_LIMIT;
   const now = Date.now();
   if (RATE_BUCKETS.size >= MAX_BUCKETS && !RATE_BUCKETS.has(key)) {
@@ -1201,6 +1261,37 @@ export function checkRateLimit(req) {
   }
   bucket.push(now);
   RATE_BUCKETS.set(key, bucket);
+
+  // Enforce distributed sliding-window rate limits across serverless isolates on write traffic
+  if (isWrite && isDatabaseConfigured() && !customPool) {
+    try {
+      const pool = getPool();
+      await ensureSchema(pool);
+      const res = await pool.query(
+        `INSERT INTO api_rate_limits (bucket_key, hits, window_started_at)
+         VALUES ($1, 1, NOW())
+         ON CONFLICT (bucket_key) DO UPDATE SET
+           hits = CASE
+             WHEN api_rate_limits.window_started_at < NOW() - INTERVAL '60 seconds' THEN 1
+             ELSE api_rate_limits.hits + 1
+           END,
+           window_started_at = CASE
+             WHEN api_rate_limits.window_started_at < NOW() - INTERVAL '60 seconds' THEN NOW()
+             ELSE api_rate_limits.window_started_at
+           END
+         RETURNING hits`,
+        [key]
+      );
+      const dbHits = Number(res.rows[0]?.hits || 1);
+      if (dbHits > limit) {
+        return { allowed: false, limit, remaining: 0 };
+      }
+      return { allowed: true, limit, remaining: Math.max(0, limit - dbHits) };
+    } catch {
+      // Fail open to in-memory limiter if Postgres is unreachable so health/503 paths stay clear
+    }
+  }
+
   return { allowed: true, limit, remaining: Math.max(0, limit - bucket.length) };
 }
 

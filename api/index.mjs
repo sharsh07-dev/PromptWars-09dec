@@ -16,6 +16,7 @@ import {
   readJsonBody,
   readRawBuffer,
   resetRateLimiter,
+  resolvePortfolioContext,
   sendJson,
 } from "./_lib/store.mjs";
 import { commitForecastFlow, evaluateForecastsFlow, getForecastPerformanceFlow, runDebateFlow, runResearchFlow } from "./_lib/researchFlow.mjs";
@@ -32,11 +33,11 @@ export default async function handler(req, res) {
     if (method === "OPTIONS") {
       res.statusCode = 204;
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Idempotency-Key");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Idempotency-Key, X-SignalDesk-Session");
       return res.end();
     }
 
-    const rl = checkRateLimit(req);
+    const rl = await checkRateLimit(req);
     if (!rl.allowed) {
       res.setHeader("Retry-After", "60");
       return sendJson(res, 429, { detail: `Rate limit exceeded (${rl.limit}/min). Try again shortly.` });
@@ -136,19 +137,27 @@ export default async function handler(req, res) {
     if (pathname === "/api/v1/forecasts/performance" && method === "GET") return sendJson(res, 200, await getForecastPerformanceFlow());
 
     if (pathname === "/api/v1/portfolio" && method === "GET") {
+      const { portfolioId } = resolvePortfolioContext(req, res);
       const idx = await getIndexQuote("NIFTY 50");
-      const bundle = await getPortfolioStateRepo({ setBenchmarkIfMissing: idx?.last || null });
+      const bundle = await getPortfolioStateRepo({ setBenchmarkIfMissing: idx?.last || null, portfolioId });
       return sendJson(res, 200, buildPortfolioSummary(bundle, idx?.last || null));
     }
     if (pathname === "/api/v1/portfolio/allocations" && method === "POST") {
+      const { portfolioId } = resolvePortfolioContext(req, res);
       const body = await readJsonBody(req);
-      return sendJson(res, 200, await proposeAllocationFlow({ ...body, idempotency_key: body.idempotency_key || idemHeader }));
+      return sendJson(
+        res,
+        200,
+        await proposeAllocationFlow({ ...body, portfolio_id: portfolioId, idempotency_key: body.idempotency_key || idemHeader })
+      );
     }
     if (pathname === "/api/v1/portfolio/stress-test" && method === "POST") {
-      return sendJson(res, 200, await stressTestFlow(await readJsonBody(req)));
+      const { portfolioId } = resolvePortfolioContext(req, res);
+      return sendJson(res, 200, await stressTestFlow({ ...(await readJsonBody(req)), portfolio_id: portfolioId }));
     }
     if (pathname === "/api/v1/portfolio/reset" && method === "POST") {
-      return sendJson(res, 200, await resetPortfolioFlow());
+      const { portfolioId } = resolvePortfolioContext(req, res);
+      return sendJson(res, 200, await resetPortfolioFlow(portfolioId));
     }
 
     if (pathname === "/api/v1/shocks/upload-pdf" && method === "POST") {

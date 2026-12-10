@@ -119,5 +119,5 @@ async def get_market_shock_audit(
     res = await service.get_shock(db, shock_id)
     if res is None:
         raise HTTPException(status_code=404, detail=f"Shock '{shock_id}' not found.")
-    return res["audit_report"]
+    return dict(res["audit_report"])
 
