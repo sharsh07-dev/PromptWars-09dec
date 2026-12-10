@@ -69,6 +69,33 @@ test("engines: sentiment negation, technicals, walk-forward calibration, guardra
   const fcFewOos = computeWalkForwardForecast("TCS", candles.slice(0, 165), indexRows.slice(0, 165), "NIFTY 50");
   assert.equal(fcFewOos.direction, "ABSTAINED");
 
+  // Monotonic Platt guard prevents overfitting inverted random-walk noise across trials
+  let rwSeed = 101;
+  const rnd = () => ((rwSeed = (rwSeed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(2 * Math.PI * rnd());
+  const noiseBss = [];
+  for (let t = 0; t < 6; t++) {
+    const rwCandles = [];
+    const rwIndex = [];
+    let rwS = 1000;
+    let rwB = 22000;
+    for (let i = 0, added = 0; added < 360; i++) {
+      const dt = new Date(Date.UTC(2025, 0, 1) + i * 86400_000);
+      if (dt.getUTCDay() === 0 || dt.getUTCDay() === 6) continue;
+      added++;
+      rwS *= Math.exp(gauss() * 0.015);
+      rwB *= Math.exp(gauss() * 0.010);
+      const dStr = dt.toISOString().slice(0, 10);
+      rwCandles.push({ trade_date: dStr, open: rwS, high: rwS * 1.01, low: rwS * 0.99, close: rwS, volume: 1000000 });
+      rwIndex.push({ date: dStr, close: rwB });
+    }
+    const fcNoise = computeWalkForwardForecast(`NOISE${t}`, rwCandles, rwIndex, "NIFTY 50");
+    assert.equal(fcNoise.calibration_status, "calibrated");
+    noiseBss.push(fcNoise.walkforward_metrics.brier_skill_score);
+  }
+  const meanNoiseBss = noiseBss.reduce((a, b) => a + b, 0) / noiseBss.length;
+  assert.ok(meanNoiseBss <= 0.03);
+
   // Rumour verification paths: Contradicted, Verified, Corroborated, Unverified
   const contra = verifyRumour({
     symbol: "INFY",

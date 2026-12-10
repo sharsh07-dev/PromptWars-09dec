@@ -211,7 +211,7 @@ def _run_embargoed_walkforward(
 
         scaler = StandardScaler()
         X_tr_scaled = np.clip(scaler.fit_transform(X_train), -2.5, 2.5)
-        clf = LogisticRegression(C=0.05, max_iter=300, random_state=42)
+        clf = LogisticRegression(C=0.025, max_iter=300, random_state=42)
         clf.fit(X_tr_scaled, y_train)
 
         batch_end = min(pred_idx + step, labeled_count)
@@ -225,21 +225,35 @@ def _run_embargoed_walkforward(
     return oos_raw_probs, oos_targets, oos_fwd_stock, oos_fwd_excess
 
 
+class _PriorFallbackCalibrator:
+    """Monotonic fallback when unconstrained Platt slope is negative (prevents noise inversion)."""
+
+    def __init__(self, prior_prob: float) -> None:
+        self.prior_prob = float(np.clip(prior_prob, 0.05, 0.95))
+
+    def predict_proba(self, x: np.ndarray) -> np.ndarray:
+        p = np.full((x.shape[0], 1), self.prior_prob, dtype=float)
+        return np.hstack([1.0 - p, p])
+
+
 def _fit_platt_calibrator(
     oos_raw_probs: list[float],
     oos_targets: list[int],
-) -> tuple[LogisticRegression, np.ndarray, WalkForwardMetrics]:
-    """Fit Platt logistic scaling on OOS log-odds and compute Brier, log loss, and reliability bins."""
+) -> tuple[LogisticRegression | _PriorFallbackCalibrator, np.ndarray, WalkForwardMetrics]:
+    """Fit monotonic Platt scaling on OOS log-odds and compute Brier, log loss, and reliability bins."""
     oos_raw_arr = np.clip(np.array(oos_raw_probs, dtype=float), 1e-4, 1.0 - 1e-4)
     oos_y_arr = np.array(oos_targets, dtype=int)
     oos_logits = np.log(oos_raw_arr / (1.0 - oos_raw_arr)).reshape(-1, 1)
 
-    calibrator = LogisticRegression(C=1.0, max_iter=300, random_state=42)
-    calibrator.fit(oos_logits, oos_y_arr)
+    base_rate = float(np.mean(oos_y_arr))
+    raw_cal = LogisticRegression(C=0.5, max_iter=300, random_state=42)
+    raw_cal.fit(oos_logits, oos_y_arr)
+    calibrator: LogisticRegression | _PriorFallbackCalibrator = (
+        _PriorFallbackCalibrator(base_rate) if float(raw_cal.coef_[0][0]) < 0.0 else raw_cal
+    )
     oos_cal_probs = np.clip(calibrator.predict_proba(oos_logits)[:, 1], 0.05, 0.95)
 
     brier = float(brier_score_loss(oos_y_arr, oos_cal_probs))
-    base_rate = float(np.mean(oos_y_arr))
     baseline_brier = float(brier_score_loss(oos_y_arr, np.full_like(oos_cal_probs, base_rate)))
     ll = float(log_loss(oos_y_arr, oos_cal_probs))
     hit_rate = float(np.mean((oos_cal_probs >= 0.5).astype(int) == oos_y_arr))
@@ -395,7 +409,7 @@ def compute_walkforward_forecast(
 
     final_scaler = StandardScaler()
     X_resolved_scaled = np.clip(final_scaler.fit_transform(X_all[:labeled_count]), -2.5, 2.5)
-    final_clf = LogisticRegression(C=0.05, max_iter=300, random_state=42)
+    final_clf = LogisticRegression(C=0.025, max_iter=300, random_state=42)
     final_clf.fit(X_resolved_scaled, y_all)
 
     latest_scaled = np.clip(final_scaler.transform(X_all[-1].reshape(1, -1)), -2.5, 2.5)

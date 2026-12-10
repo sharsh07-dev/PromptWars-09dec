@@ -1,6 +1,7 @@
 import math
 from datetime import UTC, date, datetime, timedelta
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -9,7 +10,7 @@ from app.db.models import Forecast
 from app.db.session import get_db
 from app.main import app
 from app.providers.base import HistoricalCandle, HistoricalSeries
-from app.services.forecast_engine import compute_walkforward_forecast
+from app.services.forecast_engine import _fit_platt_calibrator, compute_walkforward_forecast
 from app.services.forecast_service import ForecastService
 
 
@@ -202,4 +203,15 @@ async def test_evaluate_matured_forecasts_resolves_outcomes_accurately():
     assert matured.actual_stock_return_pct == 10.0
     assert matured.actual_benchmark_return_pct == 2.0
     assert matured.actual_excess_return_pct == 8.0
+
+
+def test_platt_calibrator_blocks_negative_slope_noise_inversion():
+    # Anti-correlated raw logits would invert predictions without monotonic non-negative guard
+    raw_probs = [0.85, 0.80, 0.20, 0.15] * 10
+    targets = [0, 0, 1, 1] * 10
+    calibrator, oos_cal, metrics = _fit_platt_calibrator(raw_probs, targets)
+    assert metrics.brier_score == metrics.baseline_brier_score
+    assert metrics.brier_skill_score == 0.0
+    assert abs(float(calibrator.predict_proba(np.array([[0.85]]))[0][1]) - 0.5) < 1e-6
+    assert all(abs(float(p) - 0.5) < 1e-6 for p in oos_cal)
 

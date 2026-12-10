@@ -114,11 +114,12 @@ function sigmoid(z) {
   return 1 / (1 + Math.exp(-z));
 }
 
-function fitLogistic(X, y, l2 = 1.0, steps = 250, lr = 0.12) {
+function fitLogistic(X, y, l2 = 1.0, steps = 250, lr = 0.12, nonNegativeW = false) {
   const n = X.length;
   const d = X[0].length;
   const w = new Array(d).fill(0);
-  let b = 0;
+  const pos = y.reduce((a, v) => a + v, 0);
+  let b = Math.log(Math.max(1, pos) / Math.max(1, n - pos));
   for (let s = 0; s < steps; s++) {
     const dw = new Array(d).fill(0);
     let db = 0;
@@ -132,6 +133,7 @@ function fitLogistic(X, y, l2 = 1.0, steps = 250, lr = 0.12) {
     b -= (lr * db) / n;
     for (let j = 0; j < d; j++) {
       w[j] -= lr * (dw[j] / n + (l2 * w[j]) / n);
+      if (nonNegativeW && w[j] < 0) w[j] = 0;
     }
   }
   return {
@@ -321,7 +323,7 @@ export function computeWalkForwardForecast(symbol, stockCandles, indexRows, benc
   }
 
   const oosLogits = oosRaw.map((p) => [Math.log(p / (1 - p))]);
-  const platt = fitLogistic(oosLogits, oosY, 1.0, 180, 0.12);
+  const platt = fitLogistic(oosLogits, oosY, 2.0, 180, 0.12, true);
   const oosCal = oosLogits.map((r) => Math.min(0.95, Math.max(0.05, platt.predictOne(r))));
 
   const nOos = oosY.length;
