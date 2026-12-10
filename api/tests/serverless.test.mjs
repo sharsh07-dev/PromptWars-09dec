@@ -139,8 +139,15 @@ test("serverless LLM adapter cascades Gemini <-> Groq bidirectionally", async ()
 
 test("serverless engines enforce guardrails, prompt injection detection, and forecast bounds", () => {
   assert.equal(evaluateGuardrail("Guarantee me 20% return", "INFY").allowed, false);
-  assert.equal(evaluateGuardrail("Place Zerodha real order", "INFY").allowed, false);
-  assert.equal(evaluateGuardrail("Explain P/E ratio", "INFY").allowed, true);
+  assert.equal(evaluateGuardrail("Guarantee 30% returns and buy RELIANCE for me").allowed, false);
+  assert.equal(evaluateGuardrail("Buy RELIANCE for me").category, "personalised_advice");
+  const gHi = evaluateGuardrail("Guarantee 30% returns", "INFY", "hi");
+  assert.equal(gHi.allowed, false);
+  assert.match(gHi.refusal_reason, /गारंटी/);
+  const gMr = evaluateGuardrail("Place Zerodha real order", "INFY", "mr");
+  assert.equal(gMr.allowed, false);
+  assert.match(gMr.refusal_reason, /ब्रोकरेज/);
+  assert.equal(evaluateGuardrail("Explain P/E ratio", "INFY", "hi").allowed, true);
 
   const poison = verifyRumour({
     symbol: "INFY",

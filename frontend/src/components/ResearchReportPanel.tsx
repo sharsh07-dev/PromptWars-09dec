@@ -11,6 +11,7 @@ import {
   TrendingUp,
   WifiOff,
 } from "lucide-react";
+import { useTranslation } from "../i18n";
 import { createResearchRun, getResearchRun, listResearchRuns } from "../lib/api";
 import { formatCompactNumber, formatINR, formatNumber, formatTimestamp } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
@@ -30,6 +31,7 @@ export function ResearchReportPanel() {
     offlineRuns,
     cacheOfflineRun,
   } = useAppStore();
+  const { t } = useTranslation();
   const [symbolInput, setSymbolInput] = useState(selectedSymbol ?? "");
 
   const runsListQuery = useQuery({
@@ -53,12 +55,12 @@ export function ResearchReportPanel() {
   }, [runDetailQuery.data, cacheOfflineRun]);
 
   const runMutation = useMutation({
-    mutationFn: (sym: string) => createResearchRun(sym),
+    mutationFn: (symbol: string) => createResearchRun(symbol),
     onSuccess: (created) => {
       setActiveRunId(created.run_id);
       cacheOfflineRun(created);
-      queryClient.invalidateQueries({ queryKey: ["research-runs"] });
       queryClient.setQueryData(["research-run", created.run_id], created);
+      queryClient.invalidateQueries({ queryKey: ["research-runs"] });
     },
   });
 
@@ -70,9 +72,9 @@ export function ResearchReportPanel() {
     }
   };
 
-  const cachedFallback = effectiveRunId ? offlineRuns[effectiveRunId] : undefined;
-  const usingOfflineSnapshot = !runDetailQuery.data && Boolean(cachedFallback);
-  const run = runDetailQuery.data ?? cachedFallback;
+  const cachedRun = effectiveRunId ? offlineRuns[effectiveRunId] : undefined;
+  const run = runDetailQuery.data ?? cachedRun;
+  const usingOfflineSnapshot = Boolean(!runDetailQuery.data && cachedRun);
   const validation = run?.validation_summary;
   const tech = run?.market_summary?.technicals;
   const quote = run?.market_summary?.quote;
@@ -87,23 +89,19 @@ export function ResearchReportPanel() {
       <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-lg font-extrabold tracking-tight text-[#111111]">
-              Source-Backed Company Research Engine
-            </h2>
-            <p className="text-xs text-[#595959]">
-              Live NSE quotes, exchange filings, financial statements, and news sentiment verified against primary sources.
-            </p>
+            <h2 className="text-lg font-extrabold tracking-tight text-[#111111]">{t("research.title")}</h2>
+            <p className="text-xs text-[#595959]">{t("research.subtitle")}</p>
           </div>
           <form onSubmit={handleStart} className="flex flex-wrap items-center gap-2">
             <label htmlFor="research-symbol-input" className="sr-only">
-              NSE symbol for company research
+              {t("research.inputLabel")}
             </label>
             <input
               id="research-symbol-input"
               type="text"
               value={symbolInput}
               onChange={(e) => setSymbolInput(e.target.value.toUpperCase())}
-              placeholder={selectedSymbol || "NSE Symbol (e.g. INFY)"}
+              placeholder={selectedSymbol || t("research.inputPlaceholder")}
               className="w-48 rounded-full border border-[#8E8E8E] bg-[#FFFFFF] px-4 py-2 text-sm font-medium text-[#111111] placeholder-[#595959] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
             />
             <button
@@ -116,33 +114,34 @@ export function ResearchReportPanel() {
               ) : (
                 <FlaskConical className="h-4 w-4 text-[#C4EB2B]" />
               )}
-              {runMutation.isPending ? "Ingesting & Validating…" : "Run Research"}
+              {runMutation.isPending ? t("research.ingesting") : t("research.runBtn")}
             </button>
           </form>
         </div>
 
         {runMutation.isError && (
           <p className="mt-2 text-xs font-semibold text-[#B91C1C]">
-            {runMutation.error instanceof Error ? runMutation.error.message : "Research run failed"}
+            {runMutation.error instanceof Error ? runMutation.error.message : t("research.runFailed")}
           </p>
         )}
 
         {runsListQuery.data && runsListQuery.data.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#E5E5E5] pt-3">
-            <span className="text-xs font-bold text-[#595959]">Recent Runs:</span>
+            <span className="text-xs font-bold text-[#595959]">{t("research.recentRuns")}</span>
             {runsListQuery.data.slice(0, 6).map((item) => (
               <button
                 key={item.run_id}
                 type="button"
                 onClick={() => setActiveRunId(item.run_id)}
-                className={`rounded-full border px-3 py-1 text-xs font-bold transition ${effectiveRunId === item.run_id
-                  ? "border-[#111111] bg-[#111111] text-[#FFFFFF]"
-                  : "border-[#E5E5E5] bg-[#F8F8F8] text-[#111111] hover:border-[#849C28]"
-                  }`}
+                className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
+                  effectiveRunId === item.run_id
+                    ? "border-[#111111] bg-[#111111] text-[#FFFFFF]"
+                    : "border-[#E5E5E5] bg-[#F8F8F8] text-[#111111] hover:border-[#849C28]"
+                }`}
               >
                 {item.symbol} ·{" "}
                 {item.validation_summary
-                  ? `${item.validation_summary.verified_count}/${item.validation_summary.total_claims} verified`
+                  ? `${item.validation_summary.verified_count}/${item.validation_summary.total_claims} ${t("research.verifiedSuffix")}`
                   : item.status}
               </button>
             ))}
@@ -152,9 +151,7 @@ export function ResearchReportPanel() {
 
       {!effectiveRunId && !runMutation.isPending && (
         <div className="rounded-2xl border-2 border-dashed border-[#8E8E8E]/50 bg-[#FFFFFF] p-10 text-center text-sm text-[#595959]">
-          Enter any NSE stock symbol (such as <code className="font-bold text-[#111111]">INFY</code> or{" "}
-          <code className="font-bold text-[#111111]">RELIANCE</code>) above and click{" "}
-          <strong className="text-[#111111]">Run Research</strong> to ingest live prices, filings, financials, news, sentiment, and validated citations.
+          {t("research.emptyPrompt")}
         </div>
       )}
 
@@ -168,42 +165,42 @@ export function ResearchReportPanel() {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] px-4 py-3 shadow-xs">
             <div className="flex items-center gap-2.5 text-xs">
               <BookOpen className="h-4 w-4 text-[#5D6E1E]" />
-              <span className="font-extrabold text-[#111111]">Explanation Layer:</span>
+              <span className="font-extrabold text-[#111111]">{t("research.layerLabel")}</span>
               <div className="inline-flex rounded-full border border-[#E5E5E5] bg-[#F8F8F8] p-1">
                 <button
                   type="button"
                   onClick={() => setReadingMode("beginner")}
-                  className={`rounded-full px-3.5 py-1 text-xs font-bold transition ${readingMode === "beginner"
-                    ? "bg-[#111111] text-[#FFFFFF]"
-                    : "text-[#595959] hover:text-[#111111]"
-                    }`}
+                  className={`rounded-full px-3.5 py-1 text-xs font-bold transition ${
+                    readingMode === "beginner"
+                      ? "bg-[#111111] text-[#FFFFFF]"
+                      : "text-[#595959] hover:text-[#111111]"
+                  }`}
                 >
-                  Beginner Layer
+                  {t("research.beginnerLayer")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setReadingMode("research")}
-                  className={`rounded-full px-3.5 py-1 text-xs font-bold transition ${readingMode === "research"
-                    ? "bg-[#111111] text-[#FFFFFF]"
-                    : "text-[#595959] hover:text-[#111111]"
-                    }`}
+                  className={`rounded-full px-3.5 py-1 text-xs font-bold transition ${
+                    readingMode === "research"
+                      ? "bg-[#111111] text-[#FFFFFF]"
+                      : "text-[#595959] hover:text-[#111111]"
+                  }`}
                 >
-                  Research Layer
+                  {t("research.researchLayer")}
                 </button>
               </div>
             </div>
             {usingOfflineSnapshot && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F59E0B] bg-[#FEF3C7] px-3 py-1 text-[11px] font-bold text-[#92400E]">
                 <WifiOff className="h-3.5 w-3.5" />
-                Cached Offline Snapshot (Retrieved {formatTimestamp(run.completed_at || run.created_at)}) — Not live quotes
+                {t("research.offlineSnapshot", { ts: formatTimestamp(run.completed_at || run.created_at) })}
               </span>
             )}
           </div>
 
           {/* Beginner Layer View (FR-08) */}
-          {readingMode === "beginner" && beginner && (
-            <BeginnerSummaryCard beginner={beginner} />
-          )}
+          {readingMode === "beginner" && beginner && <BeginnerSummaryCard beginner={beginner} />}
 
           {/* Validation Scorecard */}
           {validation && (
@@ -215,29 +212,32 @@ export function ResearchReportPanel() {
                   </div>
                   <div>
                     <h3 className="text-sm font-extrabold text-[#111111]">
-                      Citation &amp; Formula Validation Summary ({run.symbol})
+                      {t("research.validationTitle", { symbol: run.symbol })}
                     </h3>
                     <p className="text-xs font-medium text-[#5D6E1E]">
-                      Run ID: <span className="font-mono">{run.run_id.slice(0, 8)}</span> · Completed{" "}
-                      {formatTimestamp(run.completed_at)} · {run.evidence.length} hashed evidence chunks
+                      {t("research.runMeta", {
+                        id: run.run_id.slice(0, 8),
+                        ts: formatTimestamp(run.completed_at),
+                        count: run.evidence.length,
+                      })}
                     </p>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2.5 text-xs tabular-nums">
                   <div className="rounded-full border border-[#E5E5E5] bg-[#FFFFFF] px-3.5 py-1.5">
-                    <span className="text-[#595959]">Verified: </span>
+                    <span className="text-[#595959]">{t("research.verified")} </span>
                     <strong className="text-[#5D6E1E]">
                       {validation.verified_count}/{validation.total_claims}
                     </strong>
                   </div>
                   <div className="rounded-full border border-[#E5E5E5] bg-[#FFFFFF] px-3.5 py-1.5">
-                    <span className="text-[#595959]">Evidence Coverage: </span>
+                    <span className="text-[#595959]">{t("research.evidenceCoverage")} </span>
                     <strong className="text-[#111111]">{validation.evidence_coverage_pct}%</strong>
                   </div>
                   <div className="rounded-full border border-[#E5E5E5] bg-[#FFFFFF] px-3.5 py-1.5">
-                    <span className="text-[#595959]">Derived Reproducible: </span>
+                    <span className="text-[#595959]">{t("research.derivedReproducible")} </span>
                     <strong className={validation.all_derived_reproducible ? "text-[#5D6E1E]" : "text-[#B91C1C]"}>
-                      {validation.all_derived_reproducible ? "YES" : "NO"}
+                      {validation.all_derived_reproducible ? t("common.yes") : t("common.no")}
                     </strong>
                   </div>
                 </div>
@@ -255,33 +255,32 @@ export function ResearchReportPanel() {
 
           {/* Pillar 1 & 3: Prices/Technicals + News/Sentiment */}
           <div className="grid gap-4 lg:grid-cols-2">
-            {/* Prices & Technicals */}
             <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
               <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-[#111111]">
                 <TrendingUp className="h-4 w-4 text-[#5D6E1E]" />
-                1. Price &amp; Momentum Indicators
+                {t("research.priceMomentumTitle")}
               </h3>
               <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
                 <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
-                  <span className="text-[#595959]">Last Price</span>
+                  <span className="text-[#595959]">{t("research.lastPrice")}</span>
                   <p className="mt-0.5 text-sm font-extrabold text-[#111111] tabular-nums">
                     {formatINR(quote?.last_price)}
                   </p>
                 </div>
                 <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
-                  <span className="text-[#595959]">20D SMA</span>
+                  <span className="text-[#595959]">{t("research.sma20")}</span>
                   <p className="mt-0.5 text-sm font-extrabold text-[#111111] tabular-nums">
                     {formatINR(tech?.sma_20)}
                   </p>
                 </div>
                 <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
-                  <span className="text-[#595959]">50D SMA</span>
+                  <span className="text-[#595959]">{t("research.sma50")}</span>
                   <p className="mt-0.5 text-sm font-extrabold text-[#111111] tabular-nums">
                     {formatINR(tech?.sma_50)}
                   </p>
                 </div>
                 <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
-                  <span className="text-[#595959]">Annualized Volatility</span>
+                  <span className="text-[#595959]">{t("research.annVol")}</span>
                   <p className="mt-0.5 text-sm font-extrabold text-[#111111] tabular-nums">
                     {tech?.annualized_volatility_pct !== null && tech?.annualized_volatility_pct !== undefined
                       ? `${formatNumber(tech.annualized_volatility_pct)}%`
@@ -289,7 +288,7 @@ export function ResearchReportPanel() {
                   </p>
                 </div>
                 <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
-                  <span className="text-[#595959]">3M Stock Return</span>
+                  <span className="text-[#595959]">{t("research.ret3m")}</span>
                   <p className="mt-0.5 text-sm font-extrabold text-[#111111] tabular-nums">
                     {tech?.stock_return_3m_pct !== null && tech?.stock_return_3m_pct !== undefined
                       ? `${formatNumber(tech.stock_return_3m_pct)}%`
@@ -297,10 +296,11 @@ export function ResearchReportPanel() {
                   </p>
                 </div>
                 <div className="rounded-xl bg-[#F8F8F8] p-3 border border-[#E5E5E5]">
-                  <span className="text-[#595959]">3M vs NIFTY 50</span>
+                  <span className="text-[#595959]">{t("research.vsNifty")}</span>
                   <p
-                    className={`mt-0.5 text-sm font-extrabold tabular-nums ${(tech?.relative_strength_3m_pct ?? 0) >= 0 ? "text-[#5D6E1E]" : "text-[#B91C1C]"
-                      }`}
+                    className={`mt-0.5 text-sm font-extrabold tabular-nums ${
+                      (tech?.relative_strength_3m_pct ?? 0) >= 0 ? "text-[#5D6E1E]" : "text-[#B91C1C]"
+                    }`}
                   >
                     {tech?.relative_strength_3m_pct !== null && tech?.relative_strength_3m_pct !== undefined
                       ? `${tech.relative_strength_3m_pct >= 0 ? "+" : ""}${formatNumber(tech.relative_strength_3m_pct)}%`
@@ -315,16 +315,17 @@ export function ResearchReportPanel() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#111111]">
                   <Newspaper className="h-4 w-4 text-[#5D6E1E]" />
-                  2. News &amp; Sentiment ({sentiment?.article_count ?? 0} articles)
+                  {t("research.newsTitle", { count: sentiment?.article_count ?? 0 })}
                 </h3>
                 {sentiment && (
                   <span
-                    className={`rounded-full px-3 py-0.5 text-xs font-bold uppercase ${sentiment.overall_label === "positive"
-                      ? "bg-[#C4EB2B] text-[#111111]"
-                      : sentiment.overall_label === "negative"
-                        ? "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
-                        : "bg-[#E5E5E5] text-[#111111]"
-                      }`}
+                    className={`rounded-full px-3 py-0.5 text-xs font-bold uppercase ${
+                      sentiment.overall_label === "positive"
+                        ? "bg-[#C4EB2B] text-[#111111]"
+                        : sentiment.overall_label === "negative"
+                          ? "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+                          : "bg-[#E5E5E5] text-[#111111]"
+                    }`}
                   >
                     {sentiment.overall_label} ({sentiment.overall_score >= 0 ? "+" : ""}
                     {sentiment.overall_score.toFixed(3)})
@@ -335,7 +336,7 @@ export function ResearchReportPanel() {
                 <div className="space-y-3 text-xs">
                   {run.news_sentiment?.multi_source_sentiment && (
                     <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] px-3 py-2">
-                      <span className="font-medium text-[#595959]">Multi-Source Combined:</span>
+                      <span className="font-medium text-[#595959]">{t("research.multiSourceCombined")}</span>
                       <strong className="text-[#5D6E1E]">
                         {run.news_sentiment.multi_source_sentiment.combined_label.toUpperCase()} (
                         {run.news_sentiment.multi_source_sentiment.combined_score >= 0 ? "+" : ""}
@@ -343,7 +344,7 @@ export function ResearchReportPanel() {
                       </strong>
                       {run.news_sentiment.multi_source_sentiment.filing_score !== null && (
                         <span className="text-[#595959]">
-                          Filings/Actions:{" "}
+                          {t("research.filingsActionsScore")}{" "}
                           {run.news_sentiment.multi_source_sentiment.filing_score >= 0 ? "+" : ""}
                           {run.news_sentiment.multi_source_sentiment.filing_score.toFixed(3)}
                         </span>
@@ -351,19 +352,25 @@ export function ResearchReportPanel() {
                     </div>
                   )}
                   <div className="flex flex-wrap gap-3 font-bold">
-                    <span className="text-[#5D6E1E]">Positive: {sentiment.positive_count}</span>
-                    <span className="text-[#595959]">Neutral: {sentiment.neutral_count}</span>
-                    <span className="text-[#B91C1C]">Negative: {sentiment.negative_count}</span>
+                    <span className="text-[#5D6E1E]">
+                      {t("research.positiveCount", { count: sentiment.positive_count })}
+                    </span>
+                    <span className="text-[#595959]">
+                      {t("research.neutralCount", { count: sentiment.neutral_count })}
+                    </span>
+                    <span className="text-[#B91C1C]">
+                      {t("research.negativeCount", { count: sentiment.negative_count })}
+                    </span>
                     {sentiment.conflict_detected && (
                       <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[#92400E]">
-                        Conflicting signals present
+                        {t("research.conflictDetected")}
                       </span>
                     )}
                   </div>
                   <div
                     tabIndex={0}
                     role="region"
-                    aria-label="Recent company news articles"
+                    aria-label={t("research.newsRegionAria")}
                     className="max-h-48 space-y-2 overflow-y-auto pr-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
                   >
                     {sentiment.articles.slice(0, 8).map((art, i) => (
@@ -378,12 +385,13 @@ export function ResearchReportPanel() {
                             {art.title}
                           </a>
                           <span
-                            className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${art.label === "positive"
-                              ? "bg-[#C4EB2B] text-[#111111]"
-                              : art.label === "negative"
-                                ? "bg-[#FEE2E2] text-[#B91C1C]"
-                                : "bg-[#E5E5E5] text-[#111111]"
-                              }`}
+                            className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                              art.label === "positive"
+                                ? "bg-[#C4EB2B] text-[#111111]"
+                                : art.label === "negative"
+                                  ? "bg-[#FEE2E2] text-[#B91C1C]"
+                                  : "bg-[#E5E5E5] text-[#111111]"
+                            }`}
                           >
                             {art.score >= 0 ? "+" : ""}
                             {art.score.toFixed(2)}
@@ -401,7 +409,7 @@ export function ResearchReportPanel() {
                             </button>
                           )}
                           {art.matched_drivers.length > 0 && (
-                            <span>Drivers: {art.matched_drivers.join(", ")}</span>
+                            <span>{t("research.driversPrefix", { drivers: art.matched_drivers.join(", ") })}</span>
                           )}
                         </div>
                       </div>
@@ -409,7 +417,7 @@ export function ResearchReportPanel() {
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-[#595959]">No news articles discovered.</p>
+                <p className="text-xs text-[#595959]">{t("research.noNews")}</p>
               )}
             </div>
           </div>
@@ -419,12 +427,15 @@ export function ResearchReportPanel() {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#111111]">
                 <FileText className="h-4 w-4 text-[#5D6E1E]" />
-                3. Filings &amp; Quarterly Fundamentals
+                {t("research.filingsTitle")}
               </h3>
               {fundamentals && (
                 <span className="text-xs font-semibold text-[#595959]">
-                  Market Cap: <strong className="text-[#111111]">{formatCompactNumber(fundamentals.market_cap)}</strong>{" "}
-                  · P/E: <strong className="text-[#111111]">{formatNumber(fundamentals.trailing_pe)}</strong> · EPS:{" "}
+                  {t("research.marketCap")}{" "}
+                  <strong className="text-[#111111]">{formatCompactNumber(fundamentals.market_cap)}</strong> ·{" "}
+                  {t("research.pe")}{" "}
+                  <strong className="text-[#111111]">{formatNumber(fundamentals.trailing_pe)}</strong> ·{" "}
+                  {t("research.eps")}{" "}
                   <strong className="text-[#111111]">{formatINR(fundamentals.trailing_eps)}</strong>
                 </span>
               )}
@@ -434,19 +445,19 @@ export function ResearchReportPanel() {
               <div
                 tabIndex={0}
                 role="region"
-                aria-label="Quarterly financial statements table"
+                aria-label={t("research.quarterlyAria")}
                 className="overflow-x-auto rounded-xl border border-[#E5E5E5] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
               >
                 <table className="w-full text-left text-xs">
-                  <caption className="sr-only">Quarterly financial statements</caption>
+                  <caption className="sr-only">{t("research.quarterlyCaption")}</caption>
                   <thead className="bg-[#E5E5E5]/60 font-bold text-[#111111]">
                     <tr>
-                      <th scope="col" className="py-2.5 px-3">Period End</th>
-                      <th scope="col" className="py-2.5 px-3 text-right">Revenue</th>
-                      <th scope="col" className="py-2.5 px-3 text-right">Operating Inc.</th>
-                      <th scope="col" className="py-2.5 px-3 text-right">Net Income</th>
-                      <th scope="col" className="py-2.5 px-3 text-right">Diluted EPS</th>
-                      <th scope="col" className="py-2.5 px-3 text-right">Operating CF</th>
+                      <th scope="col" className="py-2.5 px-3">{t("research.colPeriodEnd")}</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">{t("research.colRevenue")}</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">{t("research.colOpInc")}</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">{t("research.colNetInc")}</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">{t("research.colEps")}</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">{t("research.colOcf")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E5E5E5] tabular-nums bg-[#FFFFFF]">
@@ -454,9 +465,7 @@ export function ResearchReportPanel() {
                       <tr key={r.period_end} className="hover:bg-[#F8F8F8]">
                         <td className="py-2 px-3 font-mono font-bold text-[#111111]">{r.period_end}</td>
                         <td className="py-2 px-3 text-right text-[#111111]">{formatCompactNumber(r.revenue)}</td>
-                        <td className="py-2 px-3 text-right text-[#111111]">
-                          {formatCompactNumber(r.operating_income)}
-                        </td>
+                        <td className="py-2 px-3 text-right text-[#111111]">{formatCompactNumber(r.operating_income)}</td>
                         <td className="py-2 px-3 text-right text-[#111111]">{formatCompactNumber(r.net_income)}</td>
                         <td className="py-2 px-3 text-right text-[#111111]">{formatNumber(r.diluted_eps)}</td>
                         <td className="py-2 px-3 text-right text-[#111111]">
@@ -468,14 +477,17 @@ export function ResearchReportPanel() {
                 </table>
               </div>
             ) : (
-              <p className="text-xs text-[#595959]">Structured quarterly statements unavailable.</p>
+              <p className="text-xs text-[#595959]">{t("research.noQuarterly")}</p>
             )}
 
             <div className="mt-4 border-t border-[#E5E5E5] pt-3">
               <p className="mb-2 text-xs font-bold text-[#111111]">
-                NSE Corporate Filings ({filings?.filings_count ?? 0} live PDFs ·{" "}
-                {filings?.corporate_actions_count ?? 0} official corporate actions ·{" "}
-                {fundamentals?.annual_rows?.length ?? 0} annual statements · Feed: {filings?.feed_status ?? "—"})
+                {t("research.nseFilingsSummary", {
+                  filings: filings?.filings_count ?? 0,
+                  actions: filings?.corporate_actions_count ?? 0,
+                  annual: fundamentals?.annual_rows?.length ?? 0,
+                  feed: filings?.feed_status ?? "—",
+                })}
               </p>
               {filings && filings.filings.length > 0 ? (
                 <div className="space-y-2 text-xs">
@@ -488,7 +500,7 @@ export function ResearchReportPanel() {
                         <p className="truncate font-bold text-[#111111]">{f.title}</p>
                         <p className="text-[11px] text-[#595959]">
                           SHA-256: <span className="font-mono">{f.document_hash.slice(0, 14)}…</span> ·{" "}
-                          {f.extraction_status} ({f.chunk_count} chunk{f.chunk_count === 1 ? "" : "s"})
+                          {f.extraction_status} ({f.chunk_count})
                         </p>
                       </div>
                       <a
@@ -497,14 +509,14 @@ export function ResearchReportPanel() {
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 rounded-full bg-[#111111] px-3 py-1 text-xs font-bold text-[#FFFFFF] hover:bg-[#5D6E1E]"
                       >
-                        Open PDF <ExternalLink className="h-3 w-3" />
+                        {t("research.openPdf")} <ExternalLink className="h-3 w-3" />
                       </a>
                     </div>
                   ))}
                 </div>
               ) : (
                 <p className="text-xs text-[#595959]">
-                  No matching announcements in the latest NSE RSS window for {run.symbol}.
+                  {t("research.noAnnouncements", { symbol: run.symbol })}
                 </p>
               )}
             </div>

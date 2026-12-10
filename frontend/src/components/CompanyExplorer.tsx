@@ -12,17 +12,11 @@ import {
   YAxis,
 } from "recharts";
 import { Calendar, Loader2, Search, Sparkles, Star } from "lucide-react";
+import { useTranslation } from "../i18n";
 import { createResearchRun, getCompanyDetail, getMarketHistory, searchCompanies } from "../lib/api";
 import { formatCompactNumber, formatINR, formatNumber } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import { DataFreshnessBadge } from "./DataFreshnessBadge";
-
-const RANGE_OPTIONS = [
-  { label: "1M", months: 1 },
-  { label: "3M", months: 3 },
-  { label: "6M", months: 6 },
-  { label: "1Y", months: 12 },
-];
 
 export function CompanyExplorer() {
   const {
@@ -35,6 +29,14 @@ export function CompanyExplorer() {
     setActiveRunId,
     setActiveTab,
   } = useAppStore();
+  const { t } = useTranslation();
+
+  const rangeOptions = [
+    { label: t("explorer.range1m"), months: 1 },
+    { label: t("explorer.range3m"), months: 3 },
+    { label: t("explorer.range6m"), months: 6 },
+    { label: t("explorer.range1y"), months: 12 },
+  ];
 
   const researchMutation = useMutation({
     mutationFn: (symbol: string) => createResearchRun(symbol),
@@ -84,15 +86,18 @@ export function CompanyExplorer() {
         <form onSubmit={handleSearch} className="flex flex-col gap-3 sm:flex-row">
           <div className="relative flex-1">
             <label htmlFor="company-search-input" className="sr-only">
-              Search NSE stock by company name or symbol
+              {t("explorer.searchLabel")}
             </label>
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595959]" aria-hidden="true" />
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595959]"
+              aria-hidden="true"
+            />
             <input
               id="company-search-input"
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search any NSE stock by company name or symbol (e.g. Infosys, RELIANCE, TCS, HDFCBANK)"
+              placeholder={t("explorer.searchPlaceholder")}
               className="w-full rounded-full border border-[#8E8E8E] bg-[#FFFFFF] py-2.5 pl-10 pr-4 text-sm text-[#111111] placeholder-[#595959] focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
             />
           </div>
@@ -100,19 +105,19 @@ export function CompanyExplorer() {
             type="submit"
             className="rounded-full bg-[#111111] px-6 py-2.5 text-sm font-bold text-[#FFFFFF] transition hover:bg-[#5D6E1E]"
           >
-            Search NSE
+            {t("explorer.searchBtn")}
           </button>
         </form>
 
         {searchQuery.isFetching && (
-          <p className="mt-3 text-xs font-medium text-[#5D6E1E]">Searching live NSE listings…</p>
+          <p className="mt-3 text-xs font-medium text-[#5D6E1E]">{t("explorer.searching")}</p>
         )}
 
         {searchQuery.data && (
           <div className="mt-4">
             {searchQuery.data.length === 0 ? (
               <p className="text-xs font-semibold text-[#92400E]">
-                No NSE symbols matched "{submittedQuery}". Try an NSE ticker or full company name.
+                {t("explorer.noMatches", { query: submittedQuery })}
               </p>
             ) : (
               <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -130,7 +135,7 @@ export function CompanyExplorer() {
                     <div className="min-w-0 pr-2">
                       <p className="font-extrabold text-[#111111]">{item.symbol}</p>
                       <p className="truncate text-xs text-[#595959]">
-                        {item.name || item.sector || "NSE Equity"}
+                        {item.name || item.sector || t("explorer.nseEquity")}
                       </p>
                     </div>
                     <div className="shrink-0 text-right text-xs tabular-nums">
@@ -153,7 +158,7 @@ export function CompanyExplorer() {
       {/* Selected Company Details */}
       {!selectedSymbol && (
         <div className="rounded-2xl border-2 border-dashed border-[#8E8E8E]/50 bg-[#FFFFFF] p-10 text-center text-sm text-[#595959]">
-          Search for any NSE-listed company above or select a stock from the Market Overview to inspect live quotes, historical OHLCV charts, and corporate actions.
+          {t("explorer.emptyPrompt")}
         </div>
       )}
 
@@ -163,8 +168,8 @@ export function CompanyExplorer() {
 
       {selectedSymbol && detailQuery.isError && (
         <div className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-5 text-sm text-[#B91C1C]">
-          Failed to resolve {selectedSymbol}:{" "}
-          {detailQuery.error instanceof Error ? detailQuery.error.message : "Unknown error"}
+          {t("explorer.resolveError", { symbol: selectedSymbol })}{" "}
+          {detailQuery.error instanceof Error ? detailQuery.error.message : t("common.unknownError")}
         </div>
       )}
 
@@ -191,7 +196,7 @@ export function CompanyExplorer() {
                     }`}
                   >
                     <Star className={`h-3.5 w-3.5 ${isStarred ? "fill-[#111111]" : ""}`} />
-                    {isStarred ? "Watchlisted" : "Add to Watchlist"}
+                    {isStarred ? t("explorer.watchlisted") : t("explorer.addWatchlist")}
                   </button>
                 </div>
                 <p className="mt-1.5 text-sm font-medium text-[#5D6E1E]">
@@ -240,15 +245,13 @@ export function CompanyExplorer() {
                   ) : (
                     <Sparkles className="h-3.5 w-3.5 text-[#C4EB2B]" />
                   )}
-                  {researchMutation.isPending
-                    ? "Generating Research…"
-                    : "Run Equity Research"}
+                  {researchMutation.isPending ? t("explorer.generatingResearch") : t("explorer.runResearch")}
                 </button>
                 {researchMutation.isError && (
                   <p className="text-xs font-semibold text-[#B91C1C]">
                     {researchMutation.error instanceof Error
                       ? researchMutation.error.message
-                      : "Research failed"}
+                      : t("explorer.researchFailed")}
                   </p>
                 )}
               </div>
@@ -257,37 +260,37 @@ export function CompanyExplorer() {
             {/* Key Quote Metrics */}
             <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[#E5E5E5] pt-4 text-xs sm:grid-cols-3 lg:grid-cols-6">
               <div className="rounded-xl bg-[#F8F8F8] p-2.5 border border-[#E5E5E5]">
-                <span className="font-medium text-[#595959]">Open</span>
+                <span className="font-medium text-[#595959]">{t("explorer.open")}</span>
                 <p className="mt-0.5 text-sm font-bold tabular-nums text-[#111111]">
                   {formatINR(quote.open_price)}
                 </p>
               </div>
               <div className="rounded-xl bg-[#F8F8F8] p-2.5 border border-[#E5E5E5]">
-                <span className="font-medium text-[#595959]">Prev Close</span>
+                <span className="font-medium text-[#595959]">{t("explorer.prevClose")}</span>
                 <p className="mt-0.5 text-sm font-bold tabular-nums text-[#111111]">
                   {formatINR(quote.previous_close)}
                 </p>
               </div>
               <div className="rounded-xl bg-[#F8F8F8] p-2.5 border border-[#E5E5E5]">
-                <span className="font-medium text-[#595959]">Day Range</span>
+                <span className="font-medium text-[#595959]">{t("explorer.dayRange")}</span>
                 <p className="mt-0.5 text-sm font-bold tabular-nums text-[#111111]">
                   {formatNumber(quote.low_price)} – {formatNumber(quote.high_price)}
                 </p>
               </div>
               <div className="rounded-xl bg-[#F8F8F8] p-2.5 border border-[#E5E5E5]">
-                <span className="font-medium text-[#595959]">52W Range</span>
+                <span className="font-medium text-[#595959]">{t("explorer.week52Range")}</span>
                 <p className="mt-0.5 text-sm font-bold tabular-nums text-[#111111]">
                   {formatNumber(quote.week_52_low)} – {formatNumber(quote.week_52_high)}
                 </p>
               </div>
               <div className="rounded-xl bg-[#F8F8F8] p-2.5 border border-[#E5E5E5]">
-                <span className="font-medium text-[#595959]">Volume</span>
+                <span className="font-medium text-[#595959]">{t("explorer.volume")}</span>
                 <p className="mt-0.5 text-sm font-bold tabular-nums text-[#111111]">
                   {formatCompactNumber(quote.volume)}
                 </p>
               </div>
               <div className="rounded-xl bg-[#F8F8F8] p-2.5 border border-[#E5E5E5]">
-                <span className="font-medium text-[#595959]">30D Change</span>
+                <span className="font-medium text-[#595959]">{t("explorer.change30d")}</span>
                 <p
                   className={`mt-0.5 text-sm font-bold tabular-nums ${
                     (quote.per_change_30d ?? 0) >= 0 ? "text-[#5D6E1E]" : "text-[#B91C1C]"
@@ -306,17 +309,21 @@ export function CompanyExplorer() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-extrabold text-[#111111]">
-                  Historical Close &amp; Volume ({detail.company.symbol})
+                  {t("explorer.historyTitle", { symbol: detail.company.symbol })}
                 </h3>
                 {historyQuery.data && (
                   <p className="text-xs text-[#595959]">
-                    {historyQuery.data.from_date} to {historyQuery.data.to_date} ·{" "}
-                    {historyQuery.data.trading_days} trading days · Source: {historyQuery.data.provider}
+                    {t("explorer.historyRange", {
+                      from: historyQuery.data.from_date ?? "—",
+                      to: historyQuery.data.to_date ?? "—",
+                      days: historyQuery.data.trading_days,
+                      provider: historyQuery.data.provider,
+                    })}
                   </p>
                 )}
               </div>
               <div className="flex items-center gap-1 rounded-full border border-[#E5E5E5] bg-[#F8F8F8] p-1">
-                {RANGE_OPTIONS.map((opt) => (
+                {rangeOptions.map((opt) => (
                   <button
                     key={opt.months}
                     type="button"
@@ -337,14 +344,14 @@ export function CompanyExplorer() {
               <div className="mt-4 h-72 animate-pulse rounded-xl bg-[#E5E5E5]/60" />
             ) : historyQuery.isError || !historyQuery.data || historyQuery.data.candles.length === 0 ? (
               <p className="mt-4 text-xs font-semibold text-[#B91C1C]">
-                Historical OHLCV data unavailable for {selectedSymbol}.
+                {t("explorer.historyUnavailable", { symbol: selectedSymbol ?? "" })}
               </p>
             ) : (
               <div className="mt-4 space-y-4">
                 <div
                   className="h-64 w-full"
                   role="img"
-                  aria-label={`Closing price area chart for ${detail.company.symbol} over ${historyMonths} months returning ${formatNumber(historyQuery.data.summary?.return_pct)} percent`}
+                  aria-label={`${t("explorer.historyTitle", { symbol: detail.company.symbol })} · ${formatNumber(historyQuery.data.summary?.return_pct)}%`}
                 >
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={historyQuery.data.candles}>
@@ -356,11 +363,7 @@ export function CompanyExplorer() {
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="#E5E5E5" />
                       <XAxis dataKey="trade_date" tick={{ fill: "#595959", fontSize: 11 }} minTickGap={24} />
-                      <YAxis
-                        domain={["auto", "auto"]}
-                        tick={{ fill: "#595959", fontSize: 11 }}
-                        width={60}
-                      />
+                      <YAxis domain={["auto", "auto"]} tick={{ fill: "#595959", fontSize: 11 }} width={60} />
                       <Tooltip
                         contentStyle={{
                           backgroundColor: "#FFFFFF",
@@ -374,7 +377,7 @@ export function CompanyExplorer() {
                       <Area
                         type="monotone"
                         dataKey="close"
-                        name="Close (INR)"
+                        name={t("explorer.closeSeries")}
                         stroke="#5D6E1E"
                         strokeWidth={2.5}
                         fill="url(#priceFill)"
@@ -386,7 +389,7 @@ export function CompanyExplorer() {
                 <div
                   className="h-28 w-full"
                   role="img"
-                  aria-label={`Daily trading volume bar chart for ${detail.company.symbol}, average daily volume ${formatCompactNumber(historyQuery.data.summary?.avg_daily_vol)}`}
+                  aria-label={`${t("explorer.volumeSeries")} (${detail.company.symbol}): ${formatCompactNumber(historyQuery.data.summary?.avg_daily_vol)}`}
                 >
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={historyQuery.data.candles}>
@@ -401,7 +404,7 @@ export function CompanyExplorer() {
                           fontSize: "12px",
                         }}
                       />
-                      <Bar dataKey="volume" name="Volume" fill="#849C28" radius={[3, 3, 0, 0]} />
+                      <Bar dataKey="volume" name={t("explorer.volumeSeries")} fill="#849C28" radius={[3, 3, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -409,7 +412,7 @@ export function CompanyExplorer() {
                 {historyQuery.data.summary && (
                   <div className="grid grid-cols-2 gap-3 border-t border-[#E5E5E5] pt-3 text-xs sm:grid-cols-4">
                     <div>
-                      <span className="font-medium text-[#595959]">Period Return</span>
+                      <span className="font-medium text-[#595959]">{t("explorer.periodReturn")}</span>
                       <p
                         className={`font-extrabold tabular-nums ${
                           (historyQuery.data.summary.return_pct ?? 0) >= 0
@@ -421,19 +424,19 @@ export function CompanyExplorer() {
                       </p>
                     </div>
                     <div>
-                      <span className="font-medium text-[#595959]">Period Low</span>
+                      <span className="font-medium text-[#595959]">{t("explorer.periodLow")}</span>
                       <p className="font-extrabold tabular-nums text-[#111111]">
                         {formatINR(historyQuery.data.summary.period_low)}
                       </p>
                     </div>
                     <div>
-                      <span className="font-medium text-[#595959]">Period High</span>
+                      <span className="font-medium text-[#595959]">{t("explorer.periodHigh")}</span>
                       <p className="font-extrabold tabular-nums text-[#111111]">
                         {formatINR(historyQuery.data.summary.period_high)}
                       </p>
                     </div>
                     <div>
-                      <span className="font-medium text-[#595959]">Avg Daily Volume</span>
+                      <span className="font-medium text-[#595959]">{t("explorer.avgDailyVol")}</span>
                       <p className="font-extrabold tabular-nums text-[#111111]">
                         {formatCompactNumber(historyQuery.data.summary.avg_daily_vol)}
                       </p>
@@ -448,10 +451,12 @@ export function CompanyExplorer() {
           <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
             <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-[#111111]">
               <Calendar className="h-4 w-4 text-[#5D6E1E]" />
-              Corporate Actions (NSE)
+              {t("explorer.corpActionsTitle")}
             </h3>
             {detail.corporate_actions.length === 0 ? (
-              <p className="text-xs text-[#595959]">No recent corporate actions found for {detail.company.symbol}.</p>
+              <p className="text-xs text-[#595959]">
+                {t("explorer.noCorpActions", { symbol: detail.company.symbol })}
+              </p>
             ) : (
               <div className="divide-y divide-[#E5E5E5] text-xs">
                 {detail.corporate_actions.map((ca, idx) => (

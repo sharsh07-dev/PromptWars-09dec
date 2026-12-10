@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -35,6 +36,7 @@ class GuardrailCheckRequest(BaseModel):
 
     prompt: str = Field(..., min_length=2, max_length=2000)
     symbol: str | None = Field(default=None, max_length=32)
+    lang: Literal["en", "hi", "mr"] = Field(default="en")
 
 
 @router.post("/guardrails/check")
@@ -43,7 +45,7 @@ async def check_financial_guardrail(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Evaluate query safety and log blocked advice/guarantee requests."""
-    res = FinancialGuardrailService.evaluate_query(payload.prompt, symbol=payload.symbol)
+    res = FinancialGuardrailService.evaluate_query(payload.prompt, symbol=payload.symbol, lang=payload.lang)
     if not res.allowed:
         db.add(
             AuditLog(

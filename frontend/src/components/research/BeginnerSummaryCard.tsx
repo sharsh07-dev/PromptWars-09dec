@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { HelpCircle, Square, Volume2 } from "lucide-react";
+import { SUPPORTED_LANGUAGES, useTranslation } from "../../i18n";
 import type { BeginnerExplanation } from "../../types/research";
 
 interface BeginnerSummaryCardProps {
@@ -7,12 +8,12 @@ interface BeginnerSummaryCardProps {
 }
 
 export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
-  const [summaryLang, setSummaryLang] = useState<"en" | "hi" | "mr">("en");
+  const { t, language, setLanguage } = useTranslation();
   const [isSpeaking, setIsSpeaking] = useState(false);
 
   const loc =
-    summaryLang !== "en" && beginner.translations?.[summaryLang]
-      ? beginner.translations[summaryLang]
+    language !== "en" && beginner.translations?.[language]
+      ? beginner.translations[language]
       : beginner;
 
   const stopSpeech = () => {
@@ -36,7 +37,7 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
       ...loc.what_remains_uncertain,
     ].join(". ");
     const utter = new SpeechSynthesisUtterance(textToRead);
-    utter.lang = summaryLang === "hi" ? "hi-IN" : summaryLang === "mr" ? "mr-IN" : "en-IN";
+    utter.lang = language === "hi" ? "hi-IN" : language === "mr" ? "mr-IN" : "en-IN";
     utter.onend = () => setIsSpeaking(false);
     utter.onerror = () => setIsSpeaking(false);
     window.speechSynthesis.cancel();
@@ -52,20 +53,21 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
           <p className="mt-1 text-xs font-semibold text-[#5D6E1E]">{loc.educational_disclosure}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {(["en", "hi", "mr"] as const).map((lng) => (
+          {SUPPORTED_LANGUAGES.map((opt) => (
             <button
-              key={lng}
+              key={opt.code}
               type="button"
               onClick={() => {
                 stopSpeech();
-                setSummaryLang(lng);
+                setLanguage(opt.code);
               }}
-              className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition ${summaryLang === lng
-                ? "bg-[#111111] text-[#FFFFFF]"
-                : "bg-[#FFFFFF]/80 text-[#111111] hover:bg-[#FFFFFF]"
-                }`}
+              className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition ${
+                language === opt.code
+                  ? "bg-[#111111] text-[#FFFFFF]"
+                  : "bg-[#FFFFFF]/80 text-[#111111] hover:bg-[#FFFFFF]"
+              }`}
             >
-              {lng === "en" ? "English" : lng === "hi" ? "हिन्दी" : "मराठी"}
+              {opt.nativeLabel}
             </button>
           ))}
           <button
@@ -74,14 +76,14 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
             className="inline-flex items-center gap-1 rounded-full border border-[#111111] bg-[#FFFFFF] px-3 py-1 text-[11px] font-extrabold text-[#111111] hover:bg-[#111111] hover:text-[#FFFFFF]"
           >
             {isSpeaking ? <Square className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
-            {isSpeaking ? "Stop Audio" : "Read Aloud"}
+            {isSpeaking ? t("research.stopAudio") : t("research.readAloud")}
           </button>
         </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 text-xs">
         <div className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 space-y-1.5">
-          <h4 className="font-extrabold text-[#111111]">1. What Happened</h4>
+          <h4 className="font-extrabold text-[#111111]">{t("research.whatHappened")}</h4>
           <ul className="list-disc pl-4 space-y-1 text-[#111111]">
             {loc.what_happened.map((item, i) => (
               <li key={i}>{item}</li>
@@ -89,7 +91,7 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
           </ul>
         </div>
         <div className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 space-y-1.5">
-          <h4 className="font-extrabold text-[#5D6E1E]">2. Why It Matters</h4>
+          <h4 className="font-extrabold text-[#5D6E1E]">{t("research.whyMatters")}</h4>
           <ul className="list-disc pl-4 space-y-1 text-[#111111]">
             {loc.why_it_matters.map((item, i) => (
               <li key={i}>{item}</li>
@@ -97,7 +99,7 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
           </ul>
         </div>
         <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 space-y-1.5">
-          <h4 className="font-extrabold text-[#B91C1C]">3. What the Risks Are</h4>
+          <h4 className="font-extrabold text-[#B91C1C]">{t("research.whatRisks")}</h4>
           <ul className="list-disc pl-4 space-y-1 text-[#991B1B]">
             {loc.what_the_risks_are.map((item, i) => (
               <li key={i}>{item}</li>
@@ -105,7 +107,7 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
           </ul>
         </div>
         <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-1.5">
-          <h4 className="font-extrabold text-[#92400E]">4. What Remains Uncertain</h4>
+          <h4 className="font-extrabold text-[#92400E]">{t("research.whatUncertain")}</h4>
           <ul className="list-disc pl-4 space-y-1 text-[#92400E]">
             {loc.what_remains_uncertain.map((item, i) => (
               <li key={i}>{item}</li>
@@ -118,7 +120,7 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
         (beginner.assumptions_and_opinions && beginner.assumptions_and_opinions.length > 0)) && (
           <div className="grid gap-4 md:grid-cols-2 text-xs">
             <div className="rounded-xl border border-[#849C28]/45 bg-[#C4EB2B]/15 p-4 space-y-1.5">
-              <h4 className="font-extrabold text-[#5D6E1E]">Verified Empirical Facts</h4>
+              <h4 className="font-extrabold text-[#5D6E1E]">{t("research.verifiedFacts")}</h4>
               <ul className="list-disc pl-4 space-y-1 text-[#111111]">
                 {(beginner.verified_facts ?? []).map((f, i) => (
                   <li key={i}>{f}</li>
@@ -126,7 +128,7 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
               </ul>
             </div>
             <div className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 space-y-1.5">
-              <h4 className="font-extrabold text-[#111111]">Model Assumptions &amp; Opinions</h4>
+              <h4 className="font-extrabold text-[#111111]">{t("research.modelAssumptions")}</h4>
               <ul className="list-disc pl-4 space-y-1 text-[#595959]">
                 {(beginner.assumptions_and_opinions ?? []).map((a, i) => (
                   <li key={i}>{a}</li>
@@ -139,7 +141,7 @@ export function BeginnerSummaryCard({ beginner }: BeginnerSummaryCardProps) {
       <div className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-4 text-xs space-y-2.5">
         <h4 className="flex items-center gap-1.5 font-extrabold text-[#111111]">
           <HelpCircle className="h-3.5 w-3.5 text-[#5D6E1E]" />
-          Plain-English Financial Glossary
+          {t("research.glossaryTitle")}
         </h4>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {beginner.glossary.map((g) => (

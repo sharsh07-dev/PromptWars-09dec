@@ -4,6 +4,9 @@ import type { ResearchRunDetail } from "../types/research";
 const WATCHLIST_KEY = "signaldesk_watchlist";
 const OFFLINE_RUNS_KEY = "signaldesk_offline_runs";
 const READING_MODE_KEY = "signaldesk_reading_mode";
+const LANGUAGE_KEY = "signaldesk_language";
+
+export type LanguageCode = "en" | "hi" | "mr";
 
 function safeReadStorage(key: string): string | null {
   try {
@@ -55,6 +58,15 @@ function loadReadingMode(): "beginner" | "research" {
   return v === "beginner" ? "beginner" : "research";
 }
 
+function loadLanguage(): LanguageCode {
+  const v = safeReadStorage(LANGUAGE_KEY);
+  const lang: LanguageCode = v === "hi" || v === "mr" ? v : "en";
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = lang;
+  }
+  return lang;
+}
+
 export type ActiveTab =
   | "dashboard"
   | "explore"
@@ -73,12 +85,14 @@ interface AppState {
   activeRunId: string | null;
   selectedEvidenceCode: string | null;
   readingMode: "beginner" | "research";
+  language: LanguageCode;
   offlineRuns: Record<string, ResearchRunDetail>;
   setSelectedSymbol: (symbol: string | null) => void;
   setHistoryMonths: (months: number) => void;
   setActiveTab: (tab: ActiveTab) => void;
   setActiveRunId: (runId: string | null) => void;
   setReadingMode: (mode: "beginner" | "research") => void;
+  setLanguage: (lang: LanguageCode) => void;
   cacheOfflineRun: (run: ResearchRunDetail) => void;
   clearOfflineRuns: () => void;
   inspectEvidence: (evidenceCode: string) => void;
@@ -93,6 +107,7 @@ export const useAppStore = create<AppState>((set) => ({
   activeRunId: null,
   selectedEvidenceCode: null,
   readingMode: loadReadingMode(),
+  language: loadLanguage(),
   offlineRuns: loadOfflineRuns(),
   setSelectedSymbol: (symbol) =>
     set({
@@ -105,6 +120,13 @@ export const useAppStore = create<AppState>((set) => ({
   setReadingMode: (mode) => {
     safeWriteStorage(READING_MODE_KEY, mode);
     set({ readingMode: mode });
+  },
+  setLanguage: (lang) => {
+    safeWriteStorage(LANGUAGE_KEY, lang);
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = lang;
+    }
+    set({ language: lang });
   },
   cacheOfflineRun: (run) =>
     set((state) => {

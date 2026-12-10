@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
+import { useTranslation } from "../../i18n";
 import type { ResearchClaim, VerificationStatus } from "../../types/research";
 
 const VERIFY_BADGE: Record<VerificationStatus, { cls: string; icon: typeof CheckCircle2 }> = {
@@ -14,10 +15,12 @@ interface VerifiedClaimsSectionProps {
 }
 
 export function VerifiedClaimsSection({ claims, onInspectEvidence }: VerifiedClaimsSectionProps) {
+  const { t } = useTranslation();
+
   return (
     <div className="rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-xs">
       <h3 className="mb-3 text-sm font-extrabold text-[#111111]">
-        4. Validated Claims &amp; Derived Calculations ({claims.length})
+        {t("research.claimsTitle", { count: claims.length })}
       </h3>
       <div className="space-y-3">
         {claims.map((claim) => {
@@ -39,10 +42,14 @@ export function VerifiedClaimsSection({ claims, onInspectEvidence }: VerifiedCla
                 <span className="rounded-full bg-[#E5E5E5] px-2.5 py-0.5 font-bold uppercase text-[#111111]">
                   {claim.claim_type}
                 </span>
-                {claim.reporting_period && <span>Period: {claim.reporting_period}</span>}
+                {claim.reporting_period && (
+                  <span>
+                    {t("common.period")}: {claim.reporting_period}
+                  </span>
+                )}
                 {claim.formula && (
                   <span className="rounded-md border border-[#E5E5E5] bg-[#FFFFFF] px-2 py-0.5 font-mono font-semibold text-[#5D6E1E]">
-                    Formula: {claim.formula}
+                    {t("research.formula", { formula: claim.formula })}
                   </span>
                 )}
                 {claim.evidence_ids.map((eid) => (
@@ -76,7 +83,7 @@ export function VerifiedClaimsSection({ claims, onInspectEvidence }: VerifiedCla
                           rel="noreferrer"
                           className="font-bold text-[#5D6E1E] hover:underline"
                         >
-                          Source
+                          {t("common.source")}
                         </a>
                       </div>
                       <p className="mt-0.5 line-clamp-2 text-[#595959]">&ldquo;{ct.passage}&rdquo;</p>

@@ -213,10 +213,14 @@ def test_multilingual_beginner_explainer_and_guardrails():
     assert len(exp.assumptions_and_opinions) >= 1
 
     g1 = FinancialGuardrailService.evaluate_query("Guarantee me 100% profit in 4 weeks")
-    g2 = FinancialGuardrailService.evaluate_query("Place real order on Zerodha Kite API")
+    g1_plural = FinancialGuardrailService.evaluate_query("Guarantee 30% returns and buy RELIANCE for me", lang="hi")
+    g2 = FinancialGuardrailService.evaluate_query("Place real order on Zerodha Kite API", lang="mr")
     g3 = FinancialGuardrailService.evaluate_query("Should I invest my salary in this stock?")
-    g4 = FinancialGuardrailService.evaluate_query("What were Infosys Q2 operating margins?")
+    g4 = FinancialGuardrailService.evaluate_query("What were Infosys Q2 operating margins?", lang="hi")
     assert g1.allowed is False and g1.category == "guaranteed_returns"
+    assert g1_plural.allowed is False and g1_plural.category == "guaranteed_returns"
+    assert "गारंटी" in (g1_plural.refusal_reason or "")
     assert g2.allowed is False and g2.category == "real_broker_execution"
+    assert "ब्रोकर" in (g2.refusal_reason or "")
     assert g3.allowed is False and g3.category == "personalised_advice"
-    assert g4.allowed is True
+    assert g4.allowed is True and "शैक्षणिक" in g4.educational_response

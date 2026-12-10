@@ -2,8 +2,14 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DataFreshnessBadge } from "../components/DataFreshnessBadge";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { en } from "../i18n/en";
+import { hi } from "../i18n/hi";
+import { mr } from "../i18n/mr";
+import { translate } from "../i18n";
+import { useAppStore } from "../store/useAppStore";
 
 afterEach(() => {
+  useAppStore.getState().setLanguage("en");
   cleanup();
 });
 
@@ -99,5 +105,30 @@ describe("DataFreshnessBadge provider & staleness states", () => {
     );
     expect(screen.getByText("Unavailable")).toBeTruthy();
     expect(screen.getByText("Live NSE feed unreachable")).toBeTruthy();
+  });
+});
+
+describe("Multilingual EN/HI/MR localization", () => {
+  it("keeps full key parity across English, Hindi, and Marathi and switches components cleanly", () => {
+    const enKeys = Object.keys(en).sort();
+    expect(Object.keys(hi).sort()).toEqual(enKeys);
+    expect(Object.keys(mr).sort()).toEqual(enKeys);
+    expect(translate("hi", "freshness.delayPrefix", { delay: "5m" })).toBe("विलंब: 5m");
+    expect(translate("mr", "freshness.delayPrefix", { delay: "5m" })).toBe("विलंब: 5m");
+
+    const { rerender } = render(
+      <DataFreshnessBadge status="available" provider="NSE_MCP" delaySeconds={30} />,
+    );
+    expect(screen.getByText("Live / Recent")).toBeTruthy();
+
+    useAppStore.getState().setLanguage("hi");
+    rerender(<DataFreshnessBadge status="available" provider="NSE_MCP" delaySeconds={30} />);
+    expect(document.documentElement.lang).toBe("hi");
+    expect(screen.getByText("लाइव / ताज़ा")).toBeTruthy();
+
+    useAppStore.getState().setLanguage("mr");
+    rerender(<DataFreshnessBadge status="available" provider="NSE_MCP" delaySeconds={30} />);
+    expect(document.documentElement.lang).toBe("mr");
+    expect(screen.getByText("थेट / ताजे")).toBeTruthy();
   });
 });

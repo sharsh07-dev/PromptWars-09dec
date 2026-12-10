@@ -16,6 +16,8 @@ import type {
 import type { AllocationResponse, PortfolioStressResult, PortfolioSummary } from "../types/portfolio";
 import type { AuditLogRecord, MarketShockRecord, ShockType } from "../types/shock";
 
+import { useAppStore, type LanguageCode } from "../store/useAppStore";
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
 async function parseJsonSafe<T>(res: Response): Promise<T> {
@@ -158,6 +160,7 @@ export function stressTestPortfolio(payload: {
 export function checkFinancialGuardrail(payload: {
   prompt: string;
   symbol?: string | null;
+  lang?: LanguageCode;
 }): Promise<{
   allowed: boolean;
   status: string;
@@ -166,7 +169,8 @@ export function checkFinancialGuardrail(payload: {
   educational_response: string;
   disclosures: string[];
 }> {
-  return postJson("/api/v1/research/guardrails/check", payload);
+  const lang = payload.lang ?? useAppStore.getState().language;
+  return postJson("/api/v1/research/guardrails/check", { ...payload, lang });
 }
 
 export function runMarketShock(payload: {

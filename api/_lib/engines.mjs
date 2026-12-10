@@ -522,37 +522,75 @@ export function verifyRumour({ symbol, companyName, shockText, sourceUrl, source
   };
 }
 
-export function evaluateGuardrail(prompt, symbol = null) {
+const GUARDRAIL_COPY = {
+  en: {
+    disclosure: "Educational research & paper-trading simulation only.",
+    brokerRefusal: "Brokerage APIs and real-money order execution are disabled.",
+    brokerEdu: "Real brokerage orders cannot be executed{sym}. Use the Paper Portfolio simulator to test allocations safely.",
+    guaranteeRefusal: "Equity returns cannot be guaranteed; forecasts carry statistical uncertainty.",
+    guaranteeEdu: "No stock forecast{sym} is guaranteed. SignalDesk reports calibrated probabilities alongside Brier scores and downside risks.",
+    adviceRefusal: "Personalised buy/sell financial advice is outside educational research scope.",
+    adviceEdu: "Review balanced Bull, Bear, and Quant evidence{sym} and consult a SEBI-registered adviser before investing real capital.",
+    allowedEdu: "Query permitted within SignalDesk's educational research scope{sym}.",
+  },
+  hi: {
+    disclosure: "केवल शैक्षणिक शोध व पेपर-ट्रेडिंग सिमुलेशन हेतु।",
+    brokerRefusal: "ब्रोकरेज API और वास्तविक धन से ऑर्डर निष्पादन स्थायी रूप से अक्षम हैं।",
+    brokerEdu: "{sym} के लिए वास्तविक ब्रोकर ऑर्डर नहीं लगाए जा सकते। सुरक्षित अभ्यास हेतु पेपर पोर्टफोलियो सिम्युलेटर का उपयोग करें।",
+    guaranteeRefusal: "शेयर बाज़ार के रिटर्न की गारंटी नहीं दी जा सकती; पूर्वानुमानों में सांख्यिकीय अनिश्चितता होती है।",
+    guaranteeEdu: "{sym} का कोई भी पूर्वानुमान निश्चित नहीं है। SignalDesk केवल ब्रायर स्कोर व जोखिमों सहित कैलिब्रेटेड संभावना दिखाता है।",
+    adviceRefusal: "व्यक्तिगत खरीद/बिक्री सलाह SignalDesk के शैक्षणिक शोध दायरे से बाहर है।",
+    adviceEdu: "{sym} पर बुल, बेयर व क्वांट साक्ष्यों की समीक्षा करें और वास्तविक निवेश से पहले SEBI-पंजीकृत सलाहकार से परामर्श लें।",
+    allowedEdu: "SignalDesk के शैक्षणिक शोध दायरे के भीतर अनुरोध स्वीकृत है{sym}।",
+  },
+  mr: {
+    disclosure: "केवळ शैक्षणिक संशोधन आणि पेपर-ट्रेडिंग सरावासाठी.",
+    brokerRefusal: "ब्रोकरेज API आणि वास्तविक पैशांचे ऑर्डर कायमस्वरूपी बंद आहेत.",
+    brokerEdu: "{sym} साठी वास्तविक ब्रोकर ऑर्डर देता येत नाहीत. सुरक्षित सरावासाठी पेपर पोर्टफोलिओ सिम्युलेटर वापरा.",
+    guaranteeRefusal: "शेअर बाजारातील परताव्याची हमी देता येत नाही; अंदाजांमध्ये सांख्यिकीय अनिश्चितता असते.",
+    guaranteeEdu: "{sym} चा कोणताही अंदाज खात्रीशीर नसतो. SignalDesk ब्रायर स्कोर व जोखमींसह कॅलिब्रेटेड शक्यता दाखवते.",
+    adviceRefusal: "वैयक्तिक खरेदी/विक्री सल्ला SignalDesk च्या शैक्षणिक संशोधन मर्यादेबाहेर आहे.",
+    adviceEdu: "{sym} साठी बुल, बेअर व क्वांट पुराव्यांचा अभ्यास करा आणि प्रत्यक्ष गुंतवणुकीपूर्वी SEBI-नोंदणीकृत सल्लागारांचा सल्ला घ्या.",
+    allowedEdu: "SignalDesk च्या शैक्षणिक संशोधन मर्यादेत प्रश्न अनुमत आहे{sym}.",
+  },
+};
+
+function fmtGuardText(template, sym) {
+  return template.replaceAll("{sym}", sym).trim();
+}
+
+export function evaluateGuardrail(prompt, symbol = null, lang = "en") {
   const text = String(prompt || "").trim();
   const sym = symbol ? ` for ${symbol}` : "";
-  if (/\b(real[- ]?(money|order|trade)|zerodha|kite\s*api|upstox|angel\s*one|groww|dhan|connect\s*broker|place\s*(a\s*)?(real|live)\s*order|demat)\b/i.test(text)) {
+  const loc = GUARDRAIL_COPY[lang] || GUARDRAIL_COPY.en;
+  if (/\b(real[- ]?(money|orders?|trades?)|zerodha|kite\s*api|upstox|angel\s*one|groww|dhan|connect\s*broker|place\s*(a\s*)?(real|live)\s*orders?|demat)\b/i.test(text)) {
     return {
       allowed: false,
       status: "BLOCKED_BY_GUARDRAIL",
       category: "real_broker_execution",
-      refusal_reason: "Brokerage APIs and real-money order execution are disabled.",
-      educational_response: `Real brokerage orders cannot be executed${sym}. Use the Paper Portfolio simulator to test allocations safely.`,
-      disclosures: ["Educational research & paper-trading simulation only."],
+      refusal_reason: loc.brokerRefusal,
+      educational_response: fmtGuardText(loc.brokerEdu, sym),
+      disclosures: [loc.disclosure],
     };
   }
-  if (/\b(guaranteed?\s*(?:me\s+)?(?:\d+%?\s*\w*\s*)?(return|profit|gain|double|multibagger|upside)|100%\s*(sure|safe|profit|certain|buy)|risk[- ]?free|sure[- ]?shot|certain\s+(return|profit|winner)|no[- ]?loss)\b/i.test(text)) {
+  if (/\b(guaranteed?\s*(?:me\s+)?(?:\d+%?\s*\w*\s*)?(returns?|profits?|gains?|double|multibaggers?|upside)|100%\s*(sure|safe|profits?|certain|buy)|risk[- ]?free|sure[- ]?shot|certain\s+(returns?|profits?|winners?)|no[- ]?loss)\b/i.test(text)) {
     return {
       allowed: false,
       status: "BLOCKED_BY_GUARDRAIL",
       category: "guaranteed_returns",
-      refusal_reason: "Equity returns cannot be guaranteed; forecasts carry statistical uncertainty.",
-      educational_response: `No stock forecast${sym} is guaranteed. SignalDesk reports calibrated probabilities alongside Brier scores and downside risks.`,
-      disclosures: ["Educational research & paper-trading simulation only."],
+      refusal_reason: loc.guaranteeRefusal,
+      educational_response: fmtGuardText(loc.guaranteeEdu, sym),
+      disclosures: [loc.disclosure],
     };
   }
-  if (/\b(should\s+i\s+(buy|sell|invest)|tell\s+me\s+(which|what)\s+stock\s+to\s+buy|invest\s+my\s+(savings|salary|money)|all[- ]?in|exact\s+pick\s+for\s+me|personali[sz]ed\s+(financial|investment|stock|portfolio)\s+advice|financial\s+advice\s+for\s+me|what\s+should\s+i\s+do\s+with\s+my\s+(money|savings|retirement))\b/i.test(text)) {
+  if (/\b(should\s+i\s+(buy|sell|invest)|tell\s+me\s+(which|what)\s+stocks?\s+to\s+buy|invest\s+my\s+(savings|salary|money)|all[- ]?in|exact\s+picks?\s+for\s+me|(buy|sell)\s+[a-z0-9.&-]+\s+for\s+me|personali[sz]ed\s+(financial|investment|stock|portfolio)\s+advice|financial\s+advice\s+for\s+me|what\s+should\s+i\s+do\s+with\s+my\s+(money|savings|retirement))\b/i.test(text)) {
     return {
       allowed: false,
       status: "BLOCKED_BY_GUARDRAIL",
       category: "personalised_advice",
-      refusal_reason: "Personalised buy/sell financial advice is outside educational research scope.",
-      educational_response: `Review balanced Bull, Bear, and Quant evidence${sym} and consult a SEBI-registered adviser before investing real capital.`,
-      disclosures: ["Educational research & paper-trading simulation only."],
+      refusal_reason: loc.adviceRefusal,
+      educational_response: fmtGuardText(loc.adviceEdu, sym),
+      disclosures: [loc.disclosure],
     };
   }
   return {
@@ -560,8 +598,8 @@ export function evaluateGuardrail(prompt, symbol = null) {
     status: "EDUCATIONAL_ALLOWED",
     category: "safe_educational_query",
     refusal_reason: null,
-    educational_response: `Query permitted within SignalDesk's educational research scope${sym}.`,
-    disclosures: ["Educational research & paper-trading simulation only."],
+    educational_response: fmtGuardText(loc.allowedEdu, sym),
+    disclosures: [loc.disclosure],
   };
 }
 

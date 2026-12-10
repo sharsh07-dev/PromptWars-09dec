@@ -15,6 +15,8 @@ import {
   Wallet,
   WifiOff,
 } from "lucide-react";
+import { Globe } from "lucide-react";
+import { SUPPORTED_LANGUAGES, useTranslation } from "./i18n";
 import { getHealth } from "./lib/api";
 import { useAppStore, type ActiveTab } from "./store/useAppStore";
 import { MarketOverviewPanel } from "./components/MarketOverviewPanel";
@@ -46,41 +48,6 @@ interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
-
-const TAB_COPY: Record<ActiveTab, { headline: string; subtext: string }> = {
-  dashboard: {
-    headline: "Indian Equities Intelligence",
-    subtext: "Live index telemetry, market breadth, and top movers across NSE.",
-  },
-  explore: {
-    headline: "Company & Price Explorer",
-    subtext: "Live NSE quotes, OHLCV charts, and corporate actions.",
-  },
-  research: {
-    headline: "Source-Backed Equity Research",
-    subtext: "Filings, financials, sentiment, and multi-analyst consensus.",
-  },
-  forecasts: {
-    headline: "Calibrated 4-Week Forecasts",
-    subtext: "Out-of-sample probabilities and expected return bands vs. NIFTY 50.",
-  },
-  portfolio: {
-    headline: "Risk-Managed Paper Portfolio",
-    subtext: "Virtual capital allocation with deterministic concentration limits.",
-  },
-  shocks: {
-    headline: "Market Shock & Rumour Verifier",
-    subtext: "Verify macro news, isolate unconfirmed rumours, and screen documents.",
-  },
-  evidence: {
-    headline: "Source & Citation Explorer",
-    subtext: "Inspect original passages, filings, and document hashes.",
-  },
-  settings: {
-    headline: "Preferences & Safeguards",
-    subtext: "Customize reading mode, safeguards, and offline report storage.",
-  },
-};
 
 function BrandIllustration() {
   return (
@@ -133,9 +100,10 @@ function BrandIllustration() {
 }
 
 function PanelLoader() {
+  const { t } = useTranslation();
   return (
     <div role="status" aria-live="polite" className="space-y-4">
-      <span className="sr-only">Loading view…</span>
+      <span className="sr-only">{t("hero.loadingView")}</span>
       <div className="h-32 animate-pulse rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF]" />
       <div className="h-56 animate-pulse rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF]" />
     </div>
@@ -145,6 +113,7 @@ function PanelLoader() {
 export function App() {
   const queryClient = useQueryClient();
   const { activeTab, setActiveTab, setSelectedSymbol } = useAppStore();
+  const { t, language, setLanguage } = useTranslation();
   const [heroTicker, setHeroTicker] = useState("");
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -211,7 +180,10 @@ export function App() {
     );
   };
 
-  const heroMeta = TAB_COPY[activeTab];
+  const heroMeta = {
+    headline: t(`tab.${activeTab}.headline`),
+    subtext: t(`tab.${activeTab}.subtext`),
+  };
   const apiReady = healthQuery.data?.status === "ok";
 
   return (
@@ -220,7 +192,7 @@ export function App() {
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-[#111111] focus:px-4 focus:py-2 focus:text-xs focus:font-bold focus:text-[#FFFFFF]"
       >
-        Skip to main content
+        {t("nav.skipToMain")}
       </a>
 
       {/* Top Navigation */}
@@ -235,28 +207,51 @@ export function App() {
               <BarChart3 className="h-4.5 w-4.5" aria-hidden="true" />
             </div>
             <div>
-              <span className="block text-sm font-extrabold tracking-tight text-[#111111]">SignalDesk</span>
-              <span className="block text-[10px] font-bold text-[#3D4A11]">Equity Research · NSE/BSE</span>
+              <span className="block text-sm font-extrabold tracking-tight text-[#111111]">{t("brand.name")}</span>
+              <span className="block text-[10px] font-bold text-[#3D4A11]">{t("brand.tagline")}</span>
             </div>
-            <span className="sr-only"> — Return to Markets overview</span>
+            <span className="sr-only">{t("brand.returnOverview")}</span>
           </button>
 
           <nav
             role="tablist"
-            aria-label="SignalDesk workspace navigation"
+            aria-label={t("nav.ariaLabel")}
             className="order-3 xl:order-2 flex w-full xl:w-auto flex-wrap items-center gap-1"
           >
-            {navBtn("dashboard", "Markets", LayoutDashboard)}
-            {navBtn("explore", "Stocks", Compass)}
-            {navBtn("research", "Research", FlaskConical)}
-            {navBtn("forecasts", "Forecasts", Target)}
-            {navBtn("portfolio", "Portfolio", Wallet)}
-            {navBtn("shocks", "Shock Lab", ShieldAlert)}
-            {navBtn("evidence", "Sources", FileSearch)}
-            {navBtn("settings", "Settings", Settings)}
+            {navBtn("dashboard", t("nav.markets"), LayoutDashboard)}
+            {navBtn("explore", t("nav.stocks"), Compass)}
+            {navBtn("research", t("nav.research"), FlaskConical)}
+            {navBtn("forecasts", t("nav.forecasts"), Target)}
+            {navBtn("portfolio", t("nav.portfolio"), Wallet)}
+            {navBtn("shocks", t("nav.shocks"), ShieldAlert)}
+            {navBtn("evidence", t("nav.sources"), FileSearch)}
+            {navBtn("settings", t("nav.settings"), Settings)}
           </nav>
 
           <div className="order-2 xl:order-3 flex items-center gap-2 text-[11px] shrink-0" aria-live="polite">
+            <div
+              role="group"
+              aria-label={t("lang.selectAria")}
+              className="inline-flex items-center gap-0.5 rounded-full border border-[#5D6E1E]/40 bg-[#FFFFFF] p-0.5 shadow-xs"
+            >
+              <Globe className="ml-1.5 h-3 w-3 text-[#5D6E1E]" aria-hidden="true" />
+              {SUPPORTED_LANGUAGES.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  aria-pressed={language === opt.code}
+                  onClick={() => setLanguage(opt.code)}
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#111111] ${
+                    language === opt.code
+                      ? "bg-[#111111] text-[#FFFFFF]"
+                      : "text-[#111111] hover:bg-[#E5E5E5]"
+                  }`}
+                >
+                  {opt.shortLabel}
+                  <span className="sr-only"> ({opt.nativeLabel})</span>
+                </button>
+              ))}
+            </div>
             {installPrompt && (
               <button
                 type="button"
@@ -267,13 +262,13 @@ export function App() {
                 className="inline-flex items-center gap-1 rounded-full bg-[#111111] px-2.5 py-1 font-bold text-[#FFFFFF] hover:bg-[#5D6E1E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
               >
                 <Download className="h-3 w-3" aria-hidden="true" />
-                Install App
+                {t("status.installApp")}
               </button>
             )}
             {!isOnline ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#111111] px-2.5 py-1 font-bold text-[#C4EB2B]">
                 <WifiOff className="h-3 w-3" aria-hidden="true" />
-                Offline
+                {t("status.offline")}
               </span>
             ) : (
               <span
@@ -291,7 +286,11 @@ export function App() {
                     apiReady ? "bg-[#5D6E1E]" : healthQuery.isError ? "bg-[#B91C1C]" : "bg-[#595959]"
                   }`}
                 />
-                {apiReady ? "Live Feed" : healthQuery.isError ? "Reconnecting" : "Connecting"}
+                {apiReady
+                  ? t("status.liveFeed")
+                  : healthQuery.isError
+                    ? t("status.reconnecting")
+                    : t("status.connecting")}
               </span>
             )}
           </div>
@@ -299,7 +298,7 @@ export function App() {
       </header>
 
       {/* Hero Section */}
-      <section aria-label="Workspace overview" className="relative overflow-hidden border-b border-[#849C28]/30 bg-[#C4EB2B]">
+      <section aria-label={t("hero.regionAria")} className="relative overflow-hidden border-b border-[#849C28]/30 bg-[#C4EB2B]">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-4 py-5">
           <div className="max-w-2xl space-y-2.5">
             <h1 className="text-2xl font-extrabold tracking-tight text-[#111111] sm:text-3xl">
@@ -310,7 +309,7 @@ export function App() {
             <form onSubmit={handleHeroJump} className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
               <div className="relative flex-1 max-w-md">
                 <label htmlFor="hero-ticker-input" className="sr-only">
-                  Enter NSE stock symbol to inspect
+                  {t("hero.inputAria")}
                 </label>
                 <Search
                   className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595959]"
@@ -321,7 +320,7 @@ export function App() {
                   type="text"
                   value={heroTicker}
                   onChange={(e) => setHeroTicker(e.target.value.toUpperCase())}
-                  placeholder="Enter NSE symbol (INFY, TITAN, RELIANCE…)"
+                  placeholder={t("hero.placeholder")}
                   className="w-full rounded-full border border-[#5D6E1E]/30 bg-[#FFFFFF] py-2 pl-10 pr-4 text-sm font-medium text-[#111111] placeholder-[#595959] shadow-xs focus:border-[#111111] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
                 />
               </div>
@@ -329,7 +328,7 @@ export function App() {
                 type="submit"
                 className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#111111] px-5 py-2 text-sm font-bold text-[#FFFFFF] shadow-xs transition hover:bg-[#5D6E1E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
               >
-                {heroTicker.trim() ? "Analyze Stock" : "New Research"}
+                {heroTicker.trim() ? t("hero.ctaAnalyze") : t("hero.ctaResearch")}
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
             </form>
@@ -341,7 +340,7 @@ export function App() {
 
       <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 focus:outline-none">
         <p role="status" aria-live="polite" className="sr-only">
-          Active section: {heroMeta.headline}
+          {t("hero.activeSection", { headline: heroMeta.headline })}
         </p>
         <div id="workspace-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
           <ErrorBoundary resetKey={activeTab}>
@@ -361,8 +360,8 @@ export function App() {
 
       <footer className="border-t border-[#E5E5E5] bg-[#FFFFFF] py-3">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 text-[11px] text-[#595959]">
-          <span>SignalDesk · Autonomous Equity Research</span>
-          <span>Educational research &amp; paper-trading only. Not investment advice.</span>
+          <span>{t("footer.left")}</span>
+          <span>{t("footer.right")}</span>
         </div>
       </footer>
     </div>

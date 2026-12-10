@@ -46,9 +46,10 @@ const EXACT_ROUTES = {
     GET: async ({ res, urlObj }) => sendJson(res, 200, await searchCompanies(urlObj.searchParams.get("q") || "")),
   },
   "/api/v1/research/guardrails/check": {
-    POST: async ({ req, res }) => {
+    POST: async ({ req, res, urlObj }) => {
       const body = await readJsonBody(req);
-      return sendJson(res, 200, evaluateGuardrail(body.prompt, body.symbol));
+      const lang = body.lang || urlObj.searchParams.get("lang") || req.headers?.["x-signaldesk-language"] || "en";
+      return sendJson(res, 200, evaluateGuardrail(body.prompt, body.symbol, lang));
     },
   },
   "/api/v1/research/runs": {
@@ -225,7 +226,7 @@ export default async function handler(req, res) {
     if (method === "OPTIONS") {
       res.statusCode = 204;
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Idempotency-Key, X-SignalDesk-Session");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Idempotency-Key, X-SignalDesk-Session, X-SignalDesk-Language");
       return res.end();
     }
 

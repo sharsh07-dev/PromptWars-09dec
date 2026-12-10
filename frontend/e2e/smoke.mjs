@@ -180,13 +180,19 @@ async function main() {
       document.documentElement.style.fontSize = "";
     });
 
-    // Exercise interactive POST mutation: submit prohibited guarantee/broker query on Settings tab
-    await page.getByRole("tab", { name: "Settings" }).click();
+    // Switch to Hindi via navbar switcher, verify <html lang="hi"> & localized guardrail check in Chrome, then switch back to English
+    await page.getByRole("button", { name: "हि (हिन्दी)" }).click();
+    assert.equal(await page.evaluate(() => document.documentElement.lang), "hi");
+    await page.getByRole("tab", { name: "सेटिंग्स" }).click();
     const guardInput = page.locator("#guardrail-prompt-input");
     await guardInput.waitFor({ timeout: 10000 });
-    await guardInput.fill("Guarantee me 25% return on INFY or place a real order on Zerodha.");
-    await page.getByRole("button", { name: "Test Guardrail" }).click();
+    await guardInput.fill("Guarantee 30% returns on INFY or place a real order on Zerodha.");
+    await page.getByRole("button", { name: "सुरक्षा नियम जाँचें" }).click();
     await page.getByText(/BLOCKED_BY_GUARDRAIL/).waitFor({ timeout: 10000 });
+    await page.getByText(/ब्रोकरेज|गारंटी/).first().waitFor({ timeout: 10000 });
+
+    await page.getByRole("button", { name: "EN (English)" }).click();
+    assert.equal(await page.evaluate(() => document.documentElement.lang), "en");
 
     // Exercise hero search jump workflow & keyboard Tab focus traversal
     await page.getByRole("tab", { name: "Markets" }).click();

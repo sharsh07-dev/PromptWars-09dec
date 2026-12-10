@@ -13,6 +13,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
+import { useTranslation } from "../i18n";
 import { getDebateStreamUrl, getMultiAgentDebate, runMultiAgentDebate } from "../lib/api";
 import { formatINR, formatNumber } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
@@ -25,19 +26,20 @@ interface Props {
   offlineSnapshot?: boolean;
 }
 
-const NODE_LABELS: Record<string, string> = {
-  prepare_brief: "Evidence Brief",
-  bull_node: "Bull Agent",
-  bear_node: "Bear Agent",
-  quant_node: "Quant Agent",
-  judge_node: "Consensus Judge",
-  claim_validation_gate: "Claim Validation Gate",
-  forecast_commit: "Committed Forecast",
-};
+const NODE_KEYS = [
+  "prepare_brief",
+  "bull_node",
+  "bear_node",
+  "quant_node",
+  "judge_node",
+  "claim_validation_gate",
+  "forecast_commit",
+] as const;
 
 export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot = false }: Props) {
   const queryClient = useQueryClient();
   const inspectEvidence = useAppStore((s) => s.inspectEvidence);
+  const { t } = useTranslation();
   const [streaming, setStreaming] = useState(false);
   const [completedNodes, setCompletedNodes] = useState<string[]>([]);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -60,7 +62,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
         const res = await runMultiAgentDebate(runId);
         queryClient.setQueryData(["agent-debate", runId], res);
       } catch (err) {
-        setStreamError(err instanceof Error ? err.message : "Debate failed");
+        setStreamError(err instanceof Error ? err.message : t("common.unknownError"));
       } finally {
         setStreaming(false);
       }
@@ -101,7 +103,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
         queryClient.setQueryData(["agent-debate", runId], res);
         queryClient.invalidateQueries({ queryKey: ["research-run", runId] });
       } catch (err) {
-        setStreamError(err instanceof Error ? err.message : "SSE stream error");
+        setStreamError(err instanceof Error ? err.message : t("common.unknownError"));
       } finally {
         setStreaming(false);
       }
@@ -141,7 +143,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
             </p>
           </div>
           <span className="rounded-full bg-[#FFFFFF] px-2.5 py-0.5 text-[10px] font-mono font-bold text-[#111111] border border-[#E5E5E5]">
-            {rep.arguments.length} arg(s)
+            {t("debate.argsCount", { count: rep.arguments.length })}
           </span>
         </div>
 
@@ -153,19 +155,22 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
               <div className="flex items-start justify-between gap-2">
                 <p className="font-bold text-[#111111]">{arg.claim}</p>
                 <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${arg.verification_status === "VERIFIED"
-                    ? "bg-[#C4EB2B] text-[#111111]"
-                    : arg.verification_status === "CONTRADICTED"
-                      ? "bg-[#FEE2E2] text-[#B91C1C]"
-                      : "bg-[#FEF3C7] text-[#92400E]"
-                    }`}
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    arg.verification_status === "VERIFIED"
+                      ? "bg-[#C4EB2B] text-[#111111]"
+                      : arg.verification_status === "CONTRADICTED"
+                        ? "bg-[#FEE2E2] text-[#B91C1C]"
+                        : "bg-[#FEF3C7] text-[#92400E]"
+                  }`}
                 >
                   {arg.verification_status}
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-[#595959]">{arg.reasoning}</p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-[#595959]">
-                <span className="font-semibold text-[#111111]">Conf: {Math.round(arg.confidence * 100)}%</span>
+                <span className="font-semibold text-[#111111]">
+                  {t("debate.confLabel", { pct: Math.round(arg.confidence * 100) })}
+                </span>
                 {arg.evidence_ids.map((eid) => (
                   <button
                     key={eid}
@@ -190,13 +195,13 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
         <div className="mt-auto space-y-1.5 border-t border-[#E5E5E5] pt-2.5 text-[11px] text-[#595959]">
           {rep.risks_acknowledged.length > 0 && (
             <div>
-              <span className="font-bold text-[#111111]">Risks acknowledged: </span>
+              <span className="font-bold text-[#111111]">{t("debate.risksAck")} </span>
               {rep.risks_acknowledged.join(" · ")}
             </div>
           )}
           {rep.assumptions.length > 0 && (
             <div>
-              <span className="font-bold text-[#111111]">Assumptions: </span>
+              <span className="font-bold text-[#111111]">{t("debate.assumptions")} </span>
               {rep.assumptions.join(" · ")}
             </div>
           )}
@@ -211,11 +216,9 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
         <div>
           <h3 className="flex items-center gap-2 text-base font-extrabold text-[#111111]">
             <Bot className="h-5 w-5 text-[#5D6E1E]" />
-            AI Research Desk — Multi-Agent Debate ({symbol})
+            {t("debate.title", { symbol })}
           </h3>
-          <p className="text-xs text-[#595959]">
-            Independent Growth, Risk, and Quantitative analysts evaluate the same verified evidence before Judge synthesis.
-          </p>
+          <p className="text-xs text-[#595959]">{t("debate.subtitle")}</p>
         </div>
         <button
           type="button"
@@ -224,26 +227,27 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
           className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#111111] px-5 py-2.5 text-xs font-bold text-[#FFFFFF] transition hover:bg-[#5D6E1E] disabled:opacity-60"
         >
           {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scale className="h-4 w-4 text-[#C4EB2B]" />}
-          {streaming ? "Running Analyst Debate…" : debate ? "Re-run Debate" : "Launch Analyst Debate"}
+          {streaming ? t("debate.running") : debate ? t("debate.rerun") : t("debate.launch")}
         </button>
       </div>
 
       {/* Live SSE Node Progress */}
       {(streaming || completedNodes.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-3 text-[11px]">
-          <span className="font-bold text-[#595959]">Workflow stream:</span>
-          {Object.entries(NODE_LABELS).map(([key, label]) => {
+          <span className="font-bold text-[#595959]">{t("debate.workflowStream")}</span>
+          {NODE_KEYS.map((key) => {
             const done = completedNodes.includes(key);
             return (
               <span
                 key={key}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold ${done
-                  ? "bg-[#C4EB2B] text-[#111111] border border-[#849C28]"
-                  : "bg-[#FFFFFF] text-[#595959] border border-[#E5E5E5]"
-                  }`}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold ${
+                  done
+                    ? "bg-[#C4EB2B] text-[#111111] border border-[#849C28]"
+                    : "bg-[#FFFFFF] text-[#595959] border border-[#E5E5E5]"
+                }`}
               >
                 {done && <CheckCircle2 className="h-3 w-3 text-[#5D6E1E]" />}
-                {label}
+                {t(`debate.node.${key}`)}
               </span>
             );
           })}
@@ -254,7 +258,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
 
       {!debate && !streaming && (
         <div className="rounded-xl border-2 border-dashed border-[#8E8E8E]/50 bg-[#F8F8F8] p-6 text-center text-xs text-[#595959]">
-          Click <strong className="text-[#111111]">Launch Multi-Agent Debate</strong> above to run Bull, Bear, Quant, and Judge agents with real-time SSE streaming over this run&apos;s verified evidence.
+          {t("debate.emptyPrompt")}
         </div>
       )}
 
@@ -266,36 +270,40 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[#5D6E1E]">
                   <Target className="h-4 w-4" />
-                  Committed Calibrated Forecast ({debate.forecast.horizon_label})
+                  {t("debate.committedForecast", { horizon: debate.forecast.horizon_label })}
                 </span>
                 <span className="rounded-full bg-[#111111] px-3 py-0.5 text-[11px] font-bold text-[#C4EB2B]">
                   {debate.forecast.direction} ·{" "}
                   {debate.forecast.probability_outperform !== null
                     ? `${(debate.forecast.probability_outperform * 100).toFixed(1)}% vs ${debate.forecast.benchmark}`
-                    : "Abstained"}
+                    : t("common.abstained")}
                 </span>
               </div>
               <p className="text-sm font-extrabold text-[#111111]">{debate.forecast.headline}</p>
               {debate.forecast.target_range && (
                 <p className="text-xs font-bold text-[#111111]">
-                  20D Empirical Target Band: {debate.forecast.target_range.expected_return_low_pct}% to{" "}
-                  {debate.forecast.target_range.expected_return_high_pct}% (Price{" "}
-                  {formatINR(debate.forecast.target_range.target_price_low)} –{" "}
-                  {formatINR(debate.forecast.target_range.target_price_high)})
+                  {t("debate.bandPrefix", {
+                    low: debate.forecast.target_range.expected_return_low_pct,
+                    high: debate.forecast.target_range.expected_return_high_pct,
+                    pLow: formatINR(debate.forecast.target_range.target_price_low),
+                    pHigh: formatINR(debate.forecast.target_range.target_price_high),
+                  })}
                 </p>
               )}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-medium text-[#5D6E1E]">
-                <span>Model: {debate.forecast.model_version}</span>
-                <span>Base Close: {formatINR(debate.forecast.base_stock_close)}</span>
+                <span>{t("debate.model")} {debate.forecast.model_version}</span>
+                <span>{t("debate.baseClose")} {formatINR(debate.forecast.base_stock_close)}</span>
                 <span>
                   {debate.forecast.benchmark}: {formatNumber(debate.forecast.base_benchmark_close)}
                 </span>
-                <span>Evaluate On: {debate.forecast.evaluation_date}</span>
+                <span>{t("debate.evalOn")} {debate.forecast.evaluation_date}</span>
                 {debate.forecast.walkforward_metrics && (
                   <span>
-                    Walk-Forward Brier: {debate.forecast.walkforward_metrics.brier_score} · Hit Rate:{" "}
-                    {(debate.forecast.walkforward_metrics.hit_rate * 100).toFixed(1)}% (n=
-                    {debate.forecast.walkforward_metrics.sample_count})
+                    {t("debate.wfMetrics", {
+                      brier: debate.forecast.walkforward_metrics.brier_score,
+                      hit: (debate.forecast.walkforward_metrics.hit_rate * 100).toFixed(1),
+                      n: debate.forecast.walkforward_metrics.sample_count,
+                    })}
                   </span>
                 )}
               </div>
@@ -308,20 +316,25 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
               <div>
                 <h4 className="flex items-center gap-2 text-sm font-extrabold text-[#111111]">
                   <Gavel className="h-4 w-4 text-[#5D6E1E]" />
-                  Judge / Chief Research Officer Verdict
+                  {t("debate.judgeVerdict")}
                 </h4>
                 <p className="mt-0.5 text-[11px] font-medium text-[#595959]">
-                  Gate: {debate.gate_summary.verified_claims}/{debate.gate_summary.total_agent_claims} agent claims verified ·{" "}
-                  {debate.gate_summary.disagreements_preserved} disagreement(s) preserved · {debate.judge.model_info}
+                  {t("debate.gateStats", {
+                    verified: debate.gate_summary.verified_claims,
+                    total: debate.gate_summary.total_agent_claims,
+                    disagreements: debate.gate_summary.disagreements_preserved,
+                    model: debate.judge.model_info,
+                  })}
                 </p>
               </div>
               <span
-                className={`rounded-full px-3.5 py-1 text-xs font-extrabold tracking-wide ${debate.judge.direction === "BULLISH"
-                  ? "bg-[#C4EB2B] text-[#111111] border border-[#849C28]"
-                  : debate.judge.direction === "BEARISH"
-                    ? "bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA]"
-                    : "bg-[#111111] text-[#FFFFFF]"
-                  }`}
+                className={`rounded-full px-3.5 py-1 text-xs font-extrabold tracking-wide ${
+                  debate.judge.direction === "BULLISH"
+                    ? "bg-[#C4EB2B] text-[#111111] border border-[#849C28]"
+                    : debate.judge.direction === "BEARISH"
+                      ? "bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA]"
+                      : "bg-[#111111] text-[#FFFFFF]"
+                }`}
               >
                 {debate.judge.direction}
               </span>
@@ -329,16 +342,16 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
 
             <p className="text-sm font-semibold leading-relaxed text-[#111111]">{debate.judge.final_thesis}</p>
             <p className="text-xs text-[#5D6E1E]">
-              <strong className="text-[#111111]">Judge Reasoning:</strong> {debate.judge.reasoning}
+              <strong className="text-[#111111]">{t("debate.judgeReasoning")}</strong> {debate.judge.reasoning}
             </p>
             {debate.judge.degraded_agents && debate.judge.degraded_agents.length > 0 && (
               <div className="rounded-xl border border-[#F59E0B] bg-[#FEF3C7] px-3 py-2 text-xs font-bold text-[#92400E]">
-                Degraded agent fallback recorded for: {debate.judge.degraded_agents.join(", ")}
+                {t("debate.degradedNotice", { agents: debate.judge.degraded_agents.join(", ") })}
               </div>
             )}
             {debate.judge.weak_argument_challenges && debate.judge.weak_argument_challenges.length > 0 && (
               <div className="rounded-xl border border-[#E5E5E5] bg-[#FFFFFF] p-3 text-xs space-y-1">
-                <p className="font-extrabold text-[#111111]">Weak Argument Challenges</p>
+                <p className="font-extrabold text-[#111111]">{t("debate.weakChallenges")}</p>
                 <ul className="list-disc pl-4 space-y-0.5 text-[#595959]">
                   {debate.judge.weak_argument_challenges.map((wc, i) => (
                     <li key={i}>{wc}</li>
@@ -352,7 +365,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
               <div className="space-y-2">
                 <h5 className="flex items-center gap-1.5 text-xs font-extrabold text-[#92400E]">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  Preserved Disagreements Between Agents
+                  {t("debate.disagreementsTitle")}
                 </h5>
                 <div className="space-y-2">
                   {debate.judge.key_disagreements.map((d, i) => (
@@ -364,14 +377,14 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
                         </span>
                       </div>
                       <p className="text-[#5D6E1E]">
-                        <strong>Bull:</strong> {d.bull_view}
+                        <strong>{t("debate.bullLabel")}</strong> {d.bull_view}
                       </p>
                       <p className="text-[#B91C1C]">
-                        <strong>Bear:</strong> {d.bear_view}
+                        <strong>{t("debate.bearLabel")}</strong> {d.bear_view}
                       </p>
                       {d.quant_view && (
                         <p className="text-[#111111]">
-                          <strong>Quant:</strong> {d.quant_view}
+                          <strong>{t("debate.quantLabel")}</strong> {d.quant_view}
                         </p>
                       )}
                     </div>
@@ -382,7 +395,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
 
             <div className="grid gap-3 text-xs md:grid-cols-2">
               <div className="rounded-xl border border-[#E5E5E5] bg-[#FFFFFF] p-3.5">
-                <p className="font-extrabold text-[#111111]">Areas of Agreement</p>
+                <p className="font-extrabold text-[#111111]">{t("debate.agreementsTitle")}</p>
                 <ul className="mt-1.5 list-disc pl-4 space-y-1 text-[#595959]">
                   {debate.judge.areas_of_agreement.map((item, i) => (
                     <li key={i}>{item}</li>
@@ -390,7 +403,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
                 </ul>
               </div>
               <div className="rounded-xl border border-[#E5E5E5] bg-[#FFFFFF] p-3.5">
-                <p className="font-extrabold text-[#111111]">Unresolved Uncertainties</p>
+                <p className="font-extrabold text-[#111111]">{t("debate.uncertaintiesTitle")}</p>
                 <ul className="mt-1.5 list-disc pl-4 space-y-1 text-[#595959]">
                   {debate.judge.unresolved_uncertainties.map((item, i) => (
                     <li key={i}>{item}</li>
@@ -403,7 +416,7 @@ export function AgentDebatePanel({ runId, symbol, debateStatus, offlineSnapshot 
               <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs text-[#B91C1C]">
                 <p className="flex items-center gap-1.5 font-extrabold">
                   <ShieldAlert className="h-3.5 w-3.5" />
-                  Claims Rejected by Validation Gate ({debate.judge.rejected_claims.length})
+                  {t("debate.rejectedTitle", { count: debate.judge.rejected_claims.length })}
                 </p>
                 <ul className="mt-1 list-disc pl-4 space-y-0.5 text-[#991B1B]">
                   {debate.judge.rejected_claims.map((rc, i) => (
