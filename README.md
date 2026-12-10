@@ -52,8 +52,8 @@ ARTHIQ follows each provider's terms and always preserves timestamps, provider l
 | # | Promptwaves Requirement | Working ARTHIQ Implementation | Key Code Modules |
 |---|---|---|---|
 | **01** | **Researches** *(Filings, prices, news & sentiment)* | Fetches live/delayed NSE MCP quotes & breadth, 6M–18M OHLCV candles, yfinance statements, NSE/RBI/SEBI filings (PyMuPDF PDF extraction up to 12 pages), and multi-feed news with timestamps and stale-quote detection (`> 900s` market hours check). | [`nse_mcp.py`](backend/app/providers/nse_mcp.py), [`filings_provider.py`](backend/app/providers/filings_provider.py), [`news_provider.py`](backend/app/providers/news_provider.py), [`sentiment.py`](backend/app/services/sentiment.py), [`freshness.py`](backend/app/services/freshness.py) |
-| **02** | **Debates** *(3+ agents + Consensus Judge)* | Orchestrates concurrent **Bull / Growth**, **Bear / Risk**, and **Quantitative** agents over an identical versioned `EvidenceBrief`, followed by a **Consensus Judge** that detects disagreements, challenges weak claims, and isolates failing agents cleanly. Powered by **Gemini 2.5 Flash** with bidirectional **Groq (`openai/gpt-oss-120b`)** / **xAI Grok** / deterministic fallback. | [`workflow.py`](backend/app/agents/workflow.py), [`research_agents.py`](backend/app/agents/research_agents.py), [`llm_adapter.py`](backend/app/agents/llm_adapter.py), [`llm.mjs`](api/_lib/llm.mjs) |
-| **03** | **Commits to a Forecast** *(Direction + probability)* | Runs strictly causal expanding-window **walk-forward logistic regression + Platt probability calibration** against **NIFTY 50** over a **20-trading-session (4-week)** horizon with 20-day label embargo (no look-ahead bias), tracking **Brier Score**, Log Loss, hit rate, conditional P25/P50/P75 price target ranges, and persistence for post-horizon outcome evaluation. | [`forecast_engine.py`](backend/app/services/forecast_engine.py), [`forecast_service.py`](backend/app/services/forecast_service.py), [`forecasts.py`](backend/app/api/v1/forecasts.py) |
+| **02** | **Debates** *(3+ agents + Consensus Judge)* | Orchestrates concurrent **Bull / Growth**, **Bear / Risk**, and **Quantitative** agents over an identical versioned brief (`derived_metrics`, `fundamentals`), commits the calibrated quantitative forecast, and feeds it into a **Consensus Judge** that detects disagreements and isolates failing agents cleanly. Powered by **Gemini 2.5 Flash** with bidirectional **Groq (`openai/gpt-oss-120b`)** / **xAI Grok (`grok-3-mini`)** / deterministic fallback. | [`workflow.py`](backend/app/agents/workflow.py), [`research_agents.py`](backend/app/agents/research_agents.py), [`researchFlow.mjs`](api/_lib/researchFlow.mjs), [`llm.mjs`](api/_lib/llm.mjs) |
+| **03** | **Commits to a Forecast** *(Direction + probability)* | Runs strictly causal expanding-window **walk-forward logistic regression ($\lambda = 40.0$) + monotonic non-negative Platt calibration ($w \ge 0$)** across **7 stationary features** against **NIFTY 50** over a **20-trading-session (4-week)** horizon with 20-day label embargo (zero look-ahead bias), tracking **Brier Score**, **Brier Skill Score**, Log Loss, hit rate, per-factor logit attributions, P25/P50/P75 target bands, and post-horizon evaluation. | [`engines.mjs`](api/_lib/engines.mjs), [`forecast_engine.py`](backend/app/services/forecast_engine.py), [`forecast_service.py`](backend/app/services/forecast_service.py), [`forecasts.py`](backend/app/api/v1/forecasts.py) |
 | **04** | **Cites Everything** *(Claim-level proof; unsourced = hallucination)* | Binds every factual, derived, and agent claim to verified `EV_xxx` evidence IDs containing source URL, publisher, SHA-256 `document_hash`, page/section number, exact excerpt, and retrieval timestamp. Both Python [`apply_claim_validation_gate`](backend/app/agents/workflow.py) and serverless JS normalize/reject claims lacking valid `EV_xxx` citations or containing fabricated numbers (`HALLUCINATION`). | [`evidence_engine.py`](backend/app/services/evidence_engine.py), [`research_service.py`](backend/app/services/research_service.py), [`workflow.py`](backend/app/agents/workflow.py) |
 | **05** | **Rejects Manipulation** *(Rumours, hype & prompt injection)* | Classifies shock inputs as **Verified**, **Corroborated** (`2+` independent canonical publisher clusters after collapsing syndicated wires), **Unverified**, **Contradicted**, or **Suspicious / potentially manipulated**. Sanitizes hidden HTML comments and instruction overrides, blocks SSRF URLs (loopback, IPv6 ULA, metadata, embedded credentials, non-allowlisted domains), and records tamper-evident `AuditLog` entries without altering thesis or risk limits. | [`rumour_verifier.py`](backend/app/services/rumour_verifier.py), [`security_guard.py`](backend/app/services/security_guard.py), [`shock_service.py`](backend/app/services/shock_service.py) |
 | **06** | **Manages Risk** *(Paper portfolio + limits + stress test)* | Maintains a **₹1,00,000 virtual paper portfolio** tracking real-time equity, cash, drawdown, sector weights, and NIFTY 50 benchmark comparison. Deterministic engine rejects orders violating **10% single-stock cap**, **25% sector cap**, **10% minimum cash reserve**, **90% max exposure**, **10% drawdown freeze**, or short-selling, plus runs `-15%` / custom market stress tests. | [`risk_engine.py`](backend/app/services/risk_engine.py), [`portfolio_service.py`](backend/app/services/portfolio_service.py), [`portfolio.py`](backend/app/api/v1/portfolio.py) |
@@ -74,64 +74,83 @@ ARTHIQ supports live shock injection via JSON payload or direct PDF upload (`/ap
 
 ---
 
-## Models, Stack & AI Coding Assistant Disclosure
+## Models, Complete Resource Stack & AI Disclosure
 
-### Models & Algorithms Declared
-- **Cloud LLMs (Hosted Inference with Automatic Deterministic Fallback):** `gemini-2.5-flash` (Google Gemini API), `openai/gpt-oss-120b` (Groq), `grok-3-mini` (xAI), and `gpt-4o-mini` (OpenAI-compatible fallback).
-- **Probabilistic Forecasting Model:** Local causal walk-forward **Logistic Regression + Platt Scaling** (`walkforward_logreg_platt_v1`) trained strictly chronologically with a 20-trading-session embargo across 8 OHLCV momentum/volatility features against NIFTY 50, exporting **Brier Score**, Log Loss, hit rate, and 5-bucket `calibration_bins`.
-- **Verification, Sentiment & Guardrail Engines:** Custom deterministic negation-aware lexicon scorer, Jaccard syndication clustering (`>= 0.58`), numeric claim grounding gates, invisible-Unicode/regex prompt-injection sanitizer, post-LLM safety output invariant gate, and deterministic pre-trade portfolio risk engine (`10%` single-stock / `25%` sector / `90%` max exposure / `10%` min cash reserve / `10%` drawdown limit).
+### 1. Models & Quantitative Algorithms Declared
+- **Cloud LLMs (Hosted Inference with Automatic Deterministic Fallback):** Google `gemini-2.5-flash`, Groq `openai/gpt-oss-120b`, xAI `grok-3-mini`, and OpenAI-compatible `gpt-4o-mini` behind a `4.5s` per-call timeout and post-LLM safety invariant gate (`UNSAFE_LLM_OUTPUT_RE`).
+- **Probabilistic Forecasting Model:** Local causal expanding-window **L2 Logistic Regression ($\lambda = 40.0$, Z-score clipping `[-2.5, +2.5]`) + Monotonic Non-Negative Platt Scaling ($w \ge 0$)** (`walkforward_logreg_platt_v1`) trained chronologically with a 20-trading-session embargo across **7 stationary features** (`excess_return_20d`, `excess_return_60d`, `annualized_vol_20d`, `dist_from_sma20`, `rsi_14`, `drawdown_60d`, `vol_ratio_vs_benchmark`), exporting **Brier Score**, **Brier Skill Score**, Log Loss, hit rate, `calibration_bins`, sorted `factor_contributions`, and conditional P25/P50/P75 target ranges.
+- **Verification, Sentiment & Risk Engines:** Negation-aware sentiment scorer, Jaccard syndication clustering (`>= 0.58`), deterministic formula verification gates, bounded zlib `/FlateDecode` PDF inflation (`extractTextFromPdfBuffer`), invisible-Unicode/prompt-injection sanitizer, SSRF private-IP/DNS-rebinding blocker, and `FOR UPDATE`-locked paper portfolio risk engine (`10%` single-stock, `25%` sector, `90%` max exposure, `10%` min cash reserve, `10%` drawdown freeze).
 
-### Tech Stack
-- **Frontend:** React 19, TypeScript, Vite PWA, Tailwind CSS v4, Recharts, TanStack Query, Zustand, custom `en` / `hi` / `mr` i18n, Web Speech API (`speechSynthesis`).
-- **Backend & Production Runtime:** Vercel Serverless Node.js ESM (`api/index.mjs` + `api/_lib/*`) and FastAPI + LangGraph (`backend/app/*`) sharing **Neon PostgreSQL** durable persistence (`pg` / `SQLAlchemy + asyncpg`) and optional Vercel Blob storage.
+### 2. Complete Technology & Resource Inventory
 
-### AI Coding Assistant Disclosure
+| Layer | Technologies, Libraries & Resources Used | Role in ARTHIQ |
+|---|---|---|
+| **Frontend & PWA** | React `19.0.0`, TypeScript `5.7.2`, Vite `6.0.5`, `vite-plugin-pwa` `2.0.0`, Tailwind CSS `4.0.0`, Recharts `2.15.0`, TanStack Query `5.62.0`, Zustand `5.0.2`, `lucide-react` `0.468.0`, custom `EN`/`HI`/`MR` i18n, Web Speech API (`speechSynthesis`) | 8 lazy-loaded workspace views, interactive price/calibration charts, trilingual UI & voice narration, offline cached report storage |
+| **Production Serverless API** | Node.js `24` (ESM), Vercel Serverless Functions, `pg` `8.16.0` | Low-latency edge routing, multi-provider data adapters, walk-forward forecast engine, LLM orchestration, Neon PostgreSQL persistence |
+| **Python Backend & ML** | Python `3.11+` (`3.14` local / `3.12` CI), FastAPI `>=0.115`, Uvicorn `>=0.32`, Pydantic v2 `>=2.9`, LangGraph `>=0.2.50`, `langchain-core` `>=0.3.20`, `scikit-learn` `>=1.5.0`, PyMuPDF `>=1.25.0`, `yfinance` `>=0.2.50`, `httpx` `>=0.27.2`, SQLAlchemy Async `>=2.0.36`, `asyncpg` `>=0.30` | Multi-agent research DAG, primary PDF filing text extraction, financial statements, SQLite/PostgreSQL ORM, statistical parity |
+| **External Market & Filing Feeds** | NSE MCP (`mcp.nseindia.in`), Yahoo Finance (`yfinance` / `.NS`), NSE Corporate RSS, RBI Press Releases, SEBI RSS, SEC EDGAR, Google News RSS, GDELT | Live/delayed Indian equities telemetry, 18M Bhavcopy OHLCV, corporate disclosures, regulatory macro updates, multi-feed news |
+| **Database & Hosting** | Neon PostgreSQL (prod) / PostgreSQL `16` (CI) / `SQLite + aiosqlite` (unit tests), Vercel Hosting & Rewrites, optional Vercel Blob | Durable transaction-safe storage (`FOR UPDATE` locks, idempotency keys, DB write rate limiting) with zero `/tmp` persistence |
+| **Testing, Accessibility & CI** | `pytest` + `pytest-cov` (`>=90%` gate), `respx`, `ruff`, `mypy`, Node `--test` + `c8` (`>=96%` lines / `100%` funcs), `vitest` `5.1.2`, `@testing-library/react`, `axe-core` `4.14.1`, Playwright `1.65.2`, GitHub Actions | Full-stack unit, integration, security/SSRF, PostgreSQL durability, WCAG 2.2 AA accessibility, and headless browser E2E verification |
+
+### 3. AI Coding Assistant Disclosure
 - **Disclosed Usage:** **Google Antigravity** (AI coding assistant) was used during the Promptwaves hackathon (**December 9–10, 2026**) to assist with scaffolding, UI/UX accessibility & localization, test generation, and debugging. All code was written during the hackathon period, concepts studied from open-source references (such as `FinRobot`) were re-implemented independently, and all verification tests were executed and reviewed directly against the running codebase and live deployment.
 
 ---
 
-## Architecture Overview
+## System Architecture
 
-```text
-┌──────────────────────────────────────────────────────────────────────┐
-│  React 19 + TypeScript + Vite PWA (Tailwind v4, Recharts, TanStack)  │
-│  Lazy Tabs: Dashboard · Explore · AI Research · Forecasts ·          │
-│             Paper Portfolio · Shock Arena · Evidence · Settings      │
-└──────────────────────────────┬───────────────────────────────────────┘
-                               │ REST / SSE
-         ┌─────────────────────┴─────────────────────┐
-         ▼                                           ▼
-┌─────────────────────────────────┐     ┌──────────────────────────────┐
-│ FastAPI + PostgreSQL Backend    │     │ Vercel Serverless Node API   │
-│ (/backend/app)                  │     │ (/api/index.mjs + _lib/*)    │
-│ • SQLAlchemy asyncpg pool       │     │ • Live NSE MCP + YF + RSS    │
-│ • Rate Limiter & Security Hdrs  │     │ • Gemini 2.5 Flash ↔ Groq    │
-│ • LangGraph Multi-Agent Debate  │     │   fallback orchestration     │
-│ • Walk-Forward Platt Forecast   │     │ • Guardrails, Shocks &       │
-│ • Deterministic Risk & Shocks   │     │   Walk-Forward Forecast      │
-└─────────────────────────────────┘     └──────────────────────────────┘
+```mermaid
+flowchart TB
+    UI["React 19 + TypeScript + Vite PWA (EN / HI / MR + Voice TTS · WCAG 2.2 AA)"]
+    UI -->|REST / SSE + Safe Chunk Loader| GW["Vercel Edge Router & Security Layer (/api/index.mjs · FastAPI Parity)"]
+
+    subgraph ORCH["Autonomous Research, Debate & Security Core"]
+        direction TB
+        PROV["Data Adapters (SSRF Allowlist + TTL Cache): NSE MCP · RBI/SEBI RSS · SEC EDGAR · yfinance · Google/GDELT RSS"]
+        SHOCK["Manipulation & Shock Guard: FlateDecode PDF · Prompt-Injection Quarantine · Jaccard Syndication"]
+        AGENTS["Multi-Agent Pipeline: Parallel Bull / Bear / Quant → Forecast Commit → Consensus Judge"]
+        GATE["Verification & Guardrail Gates: EV_xxx Passage Gate · Walk-Forward ML (w ≥ 0) · Education-Only Enforcer"]
+        RISK["Deterministic Paper Portfolio Engine: 10% Stock · 25% Sector · 10% Cash · 10% Drawdown Freeze · -15% Stress Test"]
+    end
+
+    GW --> PROV & SHOCK
+    PROV --> AGENTS --> GATE
+    GW --> RISK
+    GATE & SHOCK & RISK --> DB[("Neon PostgreSQL: Idempotent Migrations 001–002 · FOR UPDATE Locks · AuditLogs · Rate Limits")]
+    AGENTS -.->|4.5s Timeout + Output Safety Gate| LLM["Gemini 2.5 Flash ↔ Groq / xAI Grok → Deterministic Fallback"]
 ```
 
 ### Repository Structure
 ```text
 promptwars/
-├── api/                    # Zero-dependency Vercel serverless Node API & tests
-│   ├── index.mjs           # API router, rate limiter, security headers, debate orchestration
+├── api/                         # Vercel Serverless Node.js ESM API & tests
+│   ├── index.mjs                # Declarative HTTP router, security headers & dispatch
 │   ├── _lib/
-│   │   ├── providers.mjs   # Live NSE MCP, Yahoo Finance, Google/GDELT RSS, RBI/NSE feeds
-│   │   ├── engines.mjs     # Sentiment, walk-forward forecast, risk, rumour & guardrail logic
-│   │   └── llm.mjs         # Bidirectional Gemini <-> Groq/Grok -> OpenAI fallback client
-│   └── tests/serverless.test.mjs
-├── backend/                # Full FastAPI + PostgreSQL + LangGraph application
+│   │   ├── providers.mjs        # Unified facade re-exporting modular adapters
+│   │   ├── providers/           # marketProvider, newsProvider, filingsProvider, http (SSRF), normalizers
+│   │   ├── engines.mjs          # Sentiment, 7-feature walk-forward + monotonic Platt, rumour & guardrails
+│   │   ├── llm.mjs              # Bidirectional Gemini <-> Groq/Grok/OpenAI failover + safety gate
+│   │   ├── researchFlow.mjs     # Evidence ingestion, Bull/Bear/Quant -> Forecast -> Judge -> EV_xxx gate
+│   │   ├── portfolioFlow.mjs    # Transactional paper trades, risk audits, stress tests & Shock Lab flows
+│   │   ├── repos/               # Neon PostgreSQL repositories (FOR UPDATE, idempotency, rate limiter)
+│   │   └── store.mjs & logger.mjs
+│   └── tests/                   # engines_llm, providers, persistence_api, serverless (15 suites, c8 gated)
+├── backend/                     # FastAPI + SQLAlchemy Async + LangGraph reference backend
 │   ├── app/
-│   │   ├── api/v1/         # Route modules: market, companies, research, forecasts, portfolio, shocks, evidence
-│   │   ├── agents/         # LangGraph debate graph, LLM fallback adapter, Pydantic schemas
-│   │   ├── db/             # SQLAlchemy ORM models, asyncpg pooling, additive migrations
-│   │   ├── providers/      # NSE MCP client (TTL cache + connection limits), PyMuPDF filings, news
-│   │   └── services/       # Verification gate, forecast calibration, risk engine, shock & guardrails
-│   └── tests/              # 45 automated unit, security, efficiency, and route tests
-├── frontend/               # React + TypeScript + Vite PWA (WCAG 2.2 AA contrast & semantics)
-├── vercel.json             # Production SPA + serverless API rewrites
+│   │   ├── api/v1/              # companies, evidence, forecasts, market, portfolio, research, shocks
+│   │   ├── agents/              # LangGraph debate workflow, LLM failover adapter, Pydantic schemas
+│   │   ├── db/                  # SQLAlchemy ORM models, asyncpg pooling, additive init/migrations
+│   │   ├── providers/           # NSE MCP client, PyMuPDF filings extractor, multi-feed news
+│   │   └── services/            # Evidence gate, monotonic forecast engine, risk engine, rumour/security guards
+│   └── tests/                   # 54 automated tests (pytest-cov >=90%, ruff, mypy)
+├── frontend/                    # React 19 + TypeScript + Tailwind v4 PWA
+│   ├── src/components/          # 8 workspace views + ErrorBoundary + DataFreshnessBadge
+│   ├── src/i18n/                # Full English (en), Hindi (hi), and Marathi (mr) dictionaries
+│   ├── src/__tests__/           # Vitest unit + axe-core WCAG 2.2 AA accessibility tests (4/4)
+│   └── e2e/smoke.mjs            # Headless Playwright Chromium smoke suite
+├── migrations/                  # Reproducible SQL schemas (001_durable_schema.sql, 002_align_risk_rules.sql)
+├── .github/workflows/ci.yml     # CI gates: Ruff/Mypy/Pytest + Postgres 16 /tmp ban + c8 + Vitest/Playwright
+├── vercel.json                  # SPA asset MIME/cache headers & /api + /health rewrites
 └── README.md
 ```
 
@@ -180,8 +199,8 @@ Open `http://localhost:5173` (Vite proxies `/api` and `/health` automatically to
 ## Running Tests & Verification
 
 ```bash
-# 1. Backend unit, security, caching & LLM failover suite (53 tests, >=90% pytest-cov gate)
-backend/.venv/bin/pytest -v
+# 1. Backend unit, security, caching & LLM failover suite (54 tests, >=90% pytest-cov + ruff + mypy)
+backend/.venv/bin/pytest -q && backend/.venv/bin/python -m ruff check backend/app backend/tests
 
 # 2. Vercel serverless Node + PostgreSQL persistence & c8 coverage gate (15 tests)
 DATABASE_URL="postgresql://localhost:5432/signaldesk_test" npm run test:api:coverage
@@ -191,9 +210,9 @@ cd frontend && npm test -- --run && npm run build
 ```
 
 ### Verified Checks Summary
-- **Backend Pytest Suite:** `53 / 53` passing (`0` skipped, `0` failed; `>= 90%` line coverage gate) covering claim citation gates, walk-forward calibration & Brier scoring, risk-limit rejections, SSRF/prompt-injection isolation, sliding-window rate limits, RSS/index-history TTL caches, and bidirectional `Gemini ↔ Groq` failover.
-- **Node Serverless & PostgreSQL Persistence Suite (`c8`):** `15 / 15` passing (`98.55%` lines/statements, `100%` functions, `69.08%` branches) covering Neon schema migrations, `FOR UPDATE` trade locking, cold-start pool recovery, RBI/SEBI RSS + NSE PDF parsing, syndication collapse, numeric claim grounding, and obfuscated prompt-injection quarantine.
-- **Frontend Production Build & Accessibility:** `4 / 4` Vitest tests passing (component recovery + `axe-core` WCAG 2.2 AA checks across all 8 tabs) + code-split Vite PWA build.
+- **Backend Pytest Suite:** `54 / 54` passing (`90.31%` coverage; `ruff` & `mypy` zero errors) covering claim citation gates, walk-forward calibration, monotonic Platt pure-noise guardrails & Brier scoring, risk-limit rejections, SSRF/prompt-injection isolation, sliding-window rate limits, RSS/index-history TTL caches, and bidirectional `Gemini ↔ Groq` failover.
+- **Node Serverless & PostgreSQL Persistence Suite (`c8`):** `15 / 15` passing (`98.59%` lines/statements, `100%` functions, `69.35%` branches) covering Neon schema migrations, `FOR UPDATE` trade locking, cold-start pool recovery, RBI/SEBI RSS + NSE PDF parsing, syndication collapse, monotonic Platt noise checks, numeric claim grounding, and obfuscated prompt-injection quarantine.
+- **Frontend Production Build & Accessibility:** `4 / 4` Vitest tests passing (component recovery + `axe-core` WCAG 2.2 AA checks across all 8 tabs) + code-split Vite PWA build (`1.64s`).
 
 ---
 
