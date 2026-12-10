@@ -2,11 +2,11 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
-  BarChart3,
   Compass,
   Download,
   FileSearch,
   FlaskConical,
+  Globe,
   LayoutDashboard,
   Search,
   Settings,
@@ -15,7 +15,6 @@ import {
   Wallet,
   WifiOff,
 } from "lucide-react";
-import { Globe } from "lucide-react";
 import { SUPPORTED_LANGUAGES, useTranslation } from "./i18n";
 import { getHealth } from "./lib/api";
 import { useAppStore, type ActiveTab } from "./store/useAppStore";
@@ -201,10 +200,15 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("dashboard")}
-            className="flex items-center gap-2 text-left shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
+            className="flex items-center gap-2.5 text-left shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border-2 border-[#FFFFFF] bg-[#111111] text-[#C4EB2B]">
-              <BarChart3 className="h-4.5 w-4.5" aria-hidden="true" />
+            <div className="flex h-10 items-center justify-center rounded-xl border border-[#5D6E1E]/25 bg-[#FFFFFF] px-2 py-1 shadow-xs">
+              <img
+                src="/arthiq-logo.png"
+                alt=""
+                aria-hidden="true"
+                className="h-7 w-auto object-contain"
+              />
             </div>
             <div>
               <span className="block text-sm font-extrabold tracking-tight text-[#111111]">{t("brand.name")}</span>

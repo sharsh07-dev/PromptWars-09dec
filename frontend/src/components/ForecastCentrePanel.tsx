@@ -157,13 +157,12 @@ export function ForecastCentrePanel() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-base font-extrabold text-[#111111]">{f.symbol}</span>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          f.direction === "OUTPERFORM"
-                            ? "bg-[#C4EB2B] text-[#111111] border border-[#849C28]"
-                            : f.direction === "UNDERPERFORM"
-                              ? "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
-                              : "bg-[#FEF3C7] text-[#92400E]"
-                        }`}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${f.direction === "OUTPERFORM"
+                          ? "bg-[#C4EB2B] text-[#111111] border border-[#849C28]"
+                          : f.direction === "UNDERPERFORM"
+                            ? "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+                            : "bg-[#FEF3C7] text-[#92400E]"
+                          }`}
                       >
                         {f.direction}
                       </span>

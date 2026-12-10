@@ -89,11 +89,10 @@ export function MarketOverviewPanel() {
                   </p>
                 </div>
                 <span
-                  className={`inline-flex items-center gap-0.5 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
-                    positive
-                      ? "bg-[#C4EB2B] text-[#111111]"
-                      : "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
-                  }`}
+                  className={`inline-flex items-center gap-0.5 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${positive
+                    ? "bg-[#C4EB2B] text-[#111111]"
+                    : "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+                    }`}
                 >
                   {positive ? (
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />

@@ -126,11 +126,10 @@ export function CompanyExplorer() {
                     key={item.symbol}
                     type="button"
                     onClick={() => setSelectedSymbol(item.symbol)}
-                    className={`flex items-center justify-between rounded-xl border p-3 text-left transition ${
-                      selectedSymbol === item.symbol
-                        ? "border-2 border-[#111111] bg-[#C4EB2B]/25"
-                        : "border-[#E5E5E5] bg-[#F8F8F8] hover:border-[#849C28] hover:bg-[#FFFFFF]"
-                    }`}
+                    className={`flex items-center justify-between rounded-xl border p-3 text-left transition ${selectedSymbol === item.symbol
+                      ? "border-2 border-[#111111] bg-[#C4EB2B]/25"
+                      : "border-[#E5E5E5] bg-[#F8F8F8] hover:border-[#849C28] hover:bg-[#FFFFFF]"
+                      }`}
                   >
                     <div className="min-w-0 pr-2">
                       <p className="font-extrabold text-[#111111]">{item.symbol}</p>
@@ -189,11 +188,10 @@ export function CompanyExplorer() {
                   <button
                     type="button"
                     onClick={() => toggleWatchlist(detail.company.symbol)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition ${
-                      isStarred
-                        ? "border-[#111111] bg-[#C4EB2B] text-[#111111]"
-                        : "border-[#8E8E8E]/60 bg-[#FFFFFF] text-[#111111] hover:bg-[#E5E5E5]"
-                    }`}
+                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition ${isStarred
+                      ? "border-[#111111] bg-[#C4EB2B] text-[#111111]"
+                      : "border-[#8E8E8E]/60 bg-[#FFFFFF] text-[#111111] hover:bg-[#E5E5E5]"
+                      }`}
                   >
                     <Star className={`h-3.5 w-3.5 ${isStarred ? "fill-[#111111]" : ""}`} />
                     {isStarred ? t("explorer.watchlisted") : t("explorer.addWatchlist")}
@@ -211,11 +209,10 @@ export function CompanyExplorer() {
                   </span>
                   {quote.change !== null && quote.percent_change !== null && (
                     <span
-                      className={`rounded-full px-3 py-0.5 text-sm font-bold tabular-nums ${
-                        quote.change >= 0
-                          ? "bg-[#C4EB2B] text-[#111111]"
-                          : "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
-                      }`}
+                      className={`rounded-full px-3 py-0.5 text-sm font-bold tabular-nums ${quote.change >= 0
+                        ? "bg-[#C4EB2B] text-[#111111]"
+                        : "border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+                        }`}
                     >
                       {quote.change >= 0 ? "+" : ""}
                       {formatNumber(quote.change)} ({quote.percent_change >= 0 ? "+" : ""}
@@ -292,9 +289,8 @@ export function CompanyExplorer() {
               <div className="rounded-xl bg-[#F8F8F8] p-2.5 border border-[#E5E5E5]">
                 <span className="font-medium text-[#595959]">{t("explorer.change30d")}</span>
                 <p
-                  className={`mt-0.5 text-sm font-bold tabular-nums ${
-                    (quote.per_change_30d ?? 0) >= 0 ? "text-[#5D6E1E]" : "text-[#B91C1C]"
-                  }`}
+                  className={`mt-0.5 text-sm font-bold tabular-nums ${(quote.per_change_30d ?? 0) >= 0 ? "text-[#5D6E1E]" : "text-[#B91C1C]"
+                    }`}
                 >
                   {quote.per_change_30d !== null
                     ? `${quote.per_change_30d >= 0 ? "+" : ""}${formatNumber(quote.per_change_30d)}%`
@@ -328,11 +324,10 @@ export function CompanyExplorer() {
                     key={opt.months}
                     type="button"
                     onClick={() => setHistoryMonths(opt.months)}
-                    className={`rounded-full px-3 py-1 text-xs font-bold transition ${
-                      historyMonths === opt.months
-                        ? "bg-[#111111] text-[#FFFFFF]"
-                        : "text-[#595959] hover:text-[#111111]"
-                    }`}
+                    className={`rounded-full px-3 py-1 text-xs font-bold transition ${historyMonths === opt.months
+                      ? "bg-[#111111] text-[#FFFFFF]"
+                      : "text-[#595959] hover:text-[#111111]"
+                      }`}
                   >
                     {opt.label}
                   </button>
@@ -414,11 +409,10 @@ export function CompanyExplorer() {
                     <div>
                       <span className="font-medium text-[#595959]">{t("explorer.periodReturn")}</span>
                       <p
-                        className={`font-extrabold tabular-nums ${
-                          (historyQuery.data.summary.return_pct ?? 0) >= 0
-                            ? "text-[#5D6E1E]"
-                            : "text-[#B91C1C]"
-                        }`}
+                        className={`font-extrabold tabular-nums ${(historyQuery.data.summary.return_pct ?? 0) >= 0
+                          ? "text-[#5D6E1E]"
+                          : "text-[#B91C1C]"
+                          }`}
                       >
                         {formatNumber(historyQuery.data.summary.return_pct)}%
                       </p>
