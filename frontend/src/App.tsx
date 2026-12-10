@@ -1,9 +1,8 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   Compass,
-  Download,
   FileSearch,
   FlaskConical,
   Globe,
@@ -19,55 +18,14 @@ import { SUPPORTED_LANGUAGES, useTranslation } from "./i18n";
 import { getHealth } from "./lib/api";
 import { useAppStore, type ActiveTab } from "./store/useAppStore";
 import { MarketOverviewPanel } from "./components/MarketOverviewPanel";
+import { CompanyExplorer } from "./components/CompanyExplorer";
+import { ResearchReportPanel } from "./components/ResearchReportPanel";
+import { ForecastCentrePanel } from "./components/ForecastCentrePanel";
+import { PaperPortfolioPanel } from "./components/PaperPortfolioPanel";
+import { MarketShockArenaPanel } from "./components/MarketShockArenaPanel";
+import { EvidenceExplorerPanel } from "./components/EvidenceExplorerPanel";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-
-function lazyWithRetry<T extends ComponentType<Record<string, never>>>(
-  loader: () => Promise<{ default: T }>
-) {
-  return lazy(async () => {
-    try {
-      const mod = await loader();
-      sessionStorage.removeItem("arthiq_chunk_reload");
-      return mod;
-    } catch (err) {
-      const alreadyRetried = sessionStorage.getItem("arthiq_chunk_reload") === "1";
-      const msg = String(err instanceof Error ? err.message : err || "");
-      if (!alreadyRetried && /dynamically imported module|ChunkLoadError|MIME type|Loading chunk/i.test(msg)) {
-        sessionStorage.setItem("arthiq_chunk_reload", "1");
-        window.location.reload();
-        return new Promise<{ default: T }>(() => {});
-      }
-      throw err;
-    }
-  });
-}
-
-const CompanyExplorer = lazyWithRetry(() =>
-  import("./components/CompanyExplorer").then((m) => ({ default: m.CompanyExplorer }))
-);
-const ResearchReportPanel = lazyWithRetry(() =>
-  import("./components/ResearchReportPanel").then((m) => ({ default: m.ResearchReportPanel }))
-);
-const ForecastCentrePanel = lazyWithRetry(() =>
-  import("./components/ForecastCentrePanel").then((m) => ({ default: m.ForecastCentrePanel }))
-);
-const PaperPortfolioPanel = lazyWithRetry(() =>
-  import("./components/PaperPortfolioPanel").then((m) => ({ default: m.PaperPortfolioPanel }))
-);
-const MarketShockArenaPanel = lazyWithRetry(() =>
-  import("./components/MarketShockArenaPanel").then((m) => ({ default: m.MarketShockArenaPanel }))
-);
-const EvidenceExplorerPanel = lazyWithRetry(() =>
-  import("./components/EvidenceExplorerPanel").then((m) => ({ default: m.EvidenceExplorerPanel }))
-);
-const SettingsPanel = lazyWithRetry(() =>
-  import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel }))
-);
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
 
 function BrandIllustration() {
   return (
@@ -119,24 +77,12 @@ function BrandIllustration() {
   );
 }
 
-function PanelLoader() {
-  const { t } = useTranslation();
-  return (
-    <div role="status" aria-live="polite" className="space-y-4">
-      <span className="sr-only">{t("hero.loadingView")}</span>
-      <div className="h-32 animate-pulse rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF]" />
-      <div className="h-56 animate-pulse rounded-2xl border border-[#E5E5E5] bg-[#FFFFFF]" />
-    </div>
-  );
-}
-
 export function App() {
   const queryClient = useQueryClient();
   const { activeTab, setActiveTab, setSelectedSymbol } = useAppStore();
   const { t, language, setLanguage } = useTranslation();
   const [heroTicker, setHeroTicker] = useState("");
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
     const onOnline = () => {
@@ -144,17 +90,11 @@ export function App() {
       queryClient.invalidateQueries();
     };
     const onOffline = () => setIsOnline(false);
-    const onInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
-    };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
-    window.addEventListener("beforeinstallprompt", onInstall);
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
-      window.removeEventListener("beforeinstallprompt", onInstall);
     };
   }, [queryClient]);
 
@@ -270,19 +210,6 @@ export function App() {
                 </button>
               ))}
             </div>
-            {installPrompt && (
-              <button
-                type="button"
-                onClick={async () => {
-                  await installPrompt.prompt();
-                  setInstallPrompt(null);
-                }}
-                className="inline-flex items-center gap-1 rounded-full bg-[#111111] px-2.5 py-1 font-bold text-[#FFFFFF] hover:bg-[#5D6E1E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
-              >
-                <Download className="h-3 w-3" aria-hidden="true" />
-                {t("status.installApp")}
-              </button>
-            )}
             {!isOnline ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#111111] px-2.5 py-1 font-bold text-[#C4EB2B]">
                 <WifiOff className="h-3 w-3" aria-hidden="true" />
@@ -362,16 +289,14 @@ export function App() {
         </p>
         <div id="workspace-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
           <ErrorBoundary resetKey={activeTab}>
-            <Suspense fallback={<PanelLoader />}>
-              {activeTab === "dashboard" && <MarketOverviewPanel />}
-              {activeTab === "explore" && <CompanyExplorer />}
-              {activeTab === "research" && <ResearchReportPanel />}
-              {activeTab === "forecasts" && <ForecastCentrePanel />}
-              {activeTab === "portfolio" && <PaperPortfolioPanel />}
-              {activeTab === "shocks" && <MarketShockArenaPanel />}
-              {activeTab === "evidence" && <EvidenceExplorerPanel />}
-              {activeTab === "settings" && <SettingsPanel />}
-            </Suspense>
+            {activeTab === "dashboard" && <MarketOverviewPanel />}
+            {activeTab === "explore" && <CompanyExplorer />}
+            {activeTab === "research" && <ResearchReportPanel />}
+            {activeTab === "forecasts" && <ForecastCentrePanel />}
+            {activeTab === "portfolio" && <PaperPortfolioPanel />}
+            {activeTab === "shocks" && <MarketShockArenaPanel />}
+            {activeTab === "evidence" && <EvidenceExplorerPanel />}
+            {activeTab === "settings" && <SettingsPanel />}
           </ErrorBoundary>
         </div>
       </main>

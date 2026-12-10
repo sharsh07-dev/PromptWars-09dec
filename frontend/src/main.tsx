@@ -9,9 +9,21 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       retry: 1,
+      refetchOnWindowFocus: false,
+      networkMode: "online",
     },
   },
 });
+
+if (typeof window !== "undefined") {
+  window.addEventListener("vite:preloadError", () => {
+    const key = "arthiq_preload_reloaded";
+    if (!sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, "1");
+      window.location.reload();
+    }
+  });
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

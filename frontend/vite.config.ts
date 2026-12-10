@@ -39,8 +39,22 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
-        globPatterns: ["**/*.{js,css,html,svg,png,ico}"],
+        navigateFallback: null,
+        globPatterns: ["**/*.{js,css,svg,png,ico}"],
         runtimeCaching: [
+          {
+            // Always hit network first for HTML documents so deploys never pin stale chunk hashes
+            urlPattern: ({ request }) => request.mode === "navigate",
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "arthiq-html-shell",
+              networkTimeoutSeconds: 3,
+              expiration: {
+                maxEntries: 5,
+                maxAgeSeconds: 60 * 60 * 24,
+              },
+            },
+          },
           {
             // Never cache live quotes or market overview as current (PRD Section 20)
             urlPattern: ({ url }) =>
