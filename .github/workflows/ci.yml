@@ -10,8 +10,8 @@ jobs:
   backend-tests:
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: sqlite+aiosqlite:///:memory:
-      LLM_PROVIDER: deterministic
+      DATABASE_URL: "sqlite+aiosqlite:///:memory:"
+      LLM_PROVIDER: "deterministic"
     defaults:
       run:
         working-directory: backend
@@ -63,14 +63,14 @@ jobs:
           POSTGRES_PASSWORD: signaldesk_test_pw
           POSTGRES_DB: signaldesk_test
         ports:
-          - 5432:5432
+          - "5432:5432"
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U signaldesk -d signaldesk_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgresql://signaldesk:signaldesk_test_pw@localhost:5432/signaldesk_test
+      DATABASE_URL: "postgresql://signaldesk:signaldesk_test_pw@localhost:5432/signaldesk_test"
       CI: "true"
     steps:
       - uses: actions/checkout@v4
