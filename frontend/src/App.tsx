@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -21,25 +21,46 @@ import { useAppStore, type ActiveTab } from "./store/useAppStore";
 import { MarketOverviewPanel } from "./components/MarketOverviewPanel";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
-const CompanyExplorer = lazy(() =>
+function lazyWithRetry<T extends ComponentType<Record<string, never>>>(
+  loader: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      const mod = await loader();
+      sessionStorage.removeItem("arthiq_chunk_reload");
+      return mod;
+    } catch (err) {
+      const alreadyRetried = sessionStorage.getItem("arthiq_chunk_reload") === "1";
+      const msg = String(err instanceof Error ? err.message : err || "");
+      if (!alreadyRetried && /dynamically imported module|ChunkLoadError|MIME type|Loading chunk/i.test(msg)) {
+        sessionStorage.setItem("arthiq_chunk_reload", "1");
+        window.location.reload();
+        return new Promise<{ default: T }>(() => {});
+      }
+      throw err;
+    }
+  });
+}
+
+const CompanyExplorer = lazyWithRetry(() =>
   import("./components/CompanyExplorer").then((m) => ({ default: m.CompanyExplorer }))
 );
-const ResearchReportPanel = lazy(() =>
+const ResearchReportPanel = lazyWithRetry(() =>
   import("./components/ResearchReportPanel").then((m) => ({ default: m.ResearchReportPanel }))
 );
-const ForecastCentrePanel = lazy(() =>
+const ForecastCentrePanel = lazyWithRetry(() =>
   import("./components/ForecastCentrePanel").then((m) => ({ default: m.ForecastCentrePanel }))
 );
-const PaperPortfolioPanel = lazy(() =>
+const PaperPortfolioPanel = lazyWithRetry(() =>
   import("./components/PaperPortfolioPanel").then((m) => ({ default: m.PaperPortfolioPanel }))
 );
-const MarketShockArenaPanel = lazy(() =>
+const MarketShockArenaPanel = lazyWithRetry(() =>
   import("./components/MarketShockArenaPanel").then((m) => ({ default: m.MarketShockArenaPanel }))
 );
-const EvidenceExplorerPanel = lazy(() =>
+const EvidenceExplorerPanel = lazyWithRetry(() =>
   import("./components/EvidenceExplorerPanel").then((m) => ({ default: m.EvidenceExplorerPanel }))
 );
-const SettingsPanel = lazy(() =>
+const SettingsPanel = lazyWithRetry(() =>
   import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel }))
 );
 
